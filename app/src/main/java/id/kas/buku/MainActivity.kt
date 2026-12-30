@@ -4,9 +4,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +91,7 @@ private fun BukuKasRoot(
     val historyVm: HistoryViewModel = viewModel(factory = factory)
     val reportVm: ReportViewModel = viewModel(factory = factory)
     val settingsVm: SettingsViewModel = viewModel(factory = factory)
+    val stateHolder = rememberSaveableStateHolder()
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -130,25 +134,33 @@ private fun BukuKasRoot(
         },
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
-        when (currentTab) {
-            AppTab.CASHIER -> CashierScreen(
-                viewModel = cashierVm,
-                shopProfile = profile,
-                modifier = contentModifier,
-            )
-            AppTab.HISTORY -> HistoryScreen(
-                viewModel = historyVm,
-                shopProfile = profile,
-                modifier = contentModifier,
-            )
-            AppTab.REPORT -> ReportScreen(
-                viewModel = reportVm,
-                modifier = contentModifier,
-            )
-            AppTab.SETTINGS -> SettingsScreen(
-                viewModel = settingsVm,
-                modifier = contentModifier,
-            )
+        Crossfade(
+            targetState = currentTab,
+            animationSpec = tween(durationMillis = 120),
+            label = "tabCrossfade",
+        ) { tab ->
+            stateHolder.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    AppTab.CASHIER -> CashierScreen(
+                        viewModel = cashierVm,
+                        shopProfile = profile,
+                        modifier = contentModifier,
+                    )
+                    AppTab.HISTORY -> HistoryScreen(
+                        viewModel = historyVm,
+                        shopProfile = profile,
+                        modifier = contentModifier,
+                    )
+                    AppTab.REPORT -> ReportScreen(
+                        viewModel = reportVm,
+                        modifier = contentModifier,
+                    )
+                    AppTab.SETTINGS -> SettingsScreen(
+                        viewModel = settingsVm,
+                        modifier = contentModifier,
+                    )
+                }
+            }
         }
     }
 }

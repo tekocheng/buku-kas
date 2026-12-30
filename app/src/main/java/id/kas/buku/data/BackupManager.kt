@@ -57,6 +57,12 @@ data class RestoreResult(
     val transactionsInserted: Int,
 )
 
+data class BackupPreview(
+    val uri: Uri,
+    val serviceCount: Int,
+    val transactionCount: Int,
+)
+
 enum class RestoreMode {
     MERGE,
     REPLACE,
@@ -225,6 +231,15 @@ class BackupStorage(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         Intent.createChooser(sendIntent, "Simpan ke Drive / Bagikan") to transactions.size
+    }
+
+    suspend fun inspectBackup(uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
+        val payload = BackupCodec.decodeAndValidate(readUtf8(uri))
+        BackupPreview(
+            uri = uri,
+            serviceCount = payload.services.size,
+            transactionCount = payload.transactions.size,
+        )
     }
 
     suspend fun importJson(uri: Uri, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {

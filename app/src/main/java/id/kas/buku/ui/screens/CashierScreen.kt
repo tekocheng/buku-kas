@@ -113,15 +113,13 @@ fun CashierScreen(
     val filteredServices = remember(services, ui.selectedCategory) {
         if (ui.selectedCategory == null) services else services.filter { it.category == ui.selectedCategory }
     }
+    val serviceRows = remember(filteredServices) { filteredServices.chunked(2) }
     val refSuggestions = remember(recentRefs, ui.referenceInput) {
         val q = ui.referenceInput.trim()
         if (q.isEmpty()) recentRefs.take(5) else recentRefs.filter { it.contains(q) && it != q }.take(5)
     }
     val quickAmount = Formatters.parseRupiahDigits(ui.customAmountText)
     val showQuickBar = quickAmount != null && quickAmount > 0L
-    val detailItemIndex = remember(filteredServices.size) {
-        if (filteredServices.isEmpty()) 4 else 3 + (filteredServices.size + 1) / 2
-    }
 
     Column(
         modifier = modifier
@@ -272,7 +270,7 @@ fun CashierScreen(
                         )
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(categories) { cat ->
+                            items(categories, key = { it ?: "__all__" }, contentType = { "categoryChip" }) { cat ->
                                 val selected = cat == ui.selectedCategory
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -309,8 +307,11 @@ fun CashierScreen(
                     )
                 }
             } else {
-                val rows = filteredServices.chunked(2)
-                items(rows) { pair ->
+                items(
+                    items = serviceRows,
+                    key = { it.first().id },
+                    contentType = { "presetRow" },
+                ) { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -392,7 +393,7 @@ fun CashierScreen(
                     if (refSuggestions.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(refSuggestions) { ref ->
+                            items(refSuggestions, key = { it }, contentType = { "refChip" }) { ref ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -516,7 +517,10 @@ fun CashierScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
-                                    scope.launch { listState.animateScrollToItem(detailItemIndex) }
+                                    scope.launch {
+                                        val last = listState.layoutInfo.totalItemsCount - 1
+                                        if (last >= 0) listState.animateScrollToItem(last)
+                                    }
                                 }
                                 .padding(vertical = 2.dp),
                         ) {
@@ -624,8 +628,9 @@ private fun ServicePresetTile(
                 }
             }
             Spacer(Modifier.height(4.dp))
+            val priceText = remember(service.priceRupiah) { Formatters.rupiah(service.priceRupiah) }
             Text(
-                text = Formatters.rupiah(service.priceRupiah),
+                text = priceText,
                 style = MaterialTheme.typography.bodyMedium.tabular().copy(fontWeight = FontWeight.Medium),
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.ledgerColors.mutedText,
             )

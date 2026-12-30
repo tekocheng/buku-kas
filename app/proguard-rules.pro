@@ -1,5 +1,4 @@
-# Keep rules if isMinifyEnabled is turned on later for release builds.
--keepattributes *Annotation*, InnerClasses
+-keepattributes Signature, *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -16,3 +15,12 @@
 -keepclasseswithmembers class id.kas.buku.data.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep class id.kas.buku.data.BackupPayload { *; }
+-keep class id.kas.buku.data.BackupServiceDto { *; }
+-keep class id.kas.buku.data.BackupTransactionDto { *; }
+
+# Keep Room generated implementations referenced reflectively by RoomDatabase.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class id.kas.buku.data.AppDatabase_Impl { *; }

@@ -2,15 +2,25 @@ name: Build Buku Kas APK
 
 on:
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build variant: minified-preview (R8, debug-signed) or debug"
+        type: choice
+        options:
+          - minified-preview
+          - debug
+        default: minified-preview
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Test & Build Debug APK
+    name: Test & Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      BUILD_MODE: ${{ inputs.build_mode || 'minified-preview' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -26,14 +36,21 @@ jobs:
         with:
           gradle-version: "9.7.1"
 
-      - name: Run unit tests & build debug APK
-        run: gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
+      - name: Run unit tests & build APK
+        run: |
+          if [[ "${BUILD_MODE}" == "debug" ]]; then
+            gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
+          else
+            gradle --no-daemon --console=plain testDebugUnitTest assembleRelease -PallowDebugSigning=true
+          fi
 
-      - name: Upload debug APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: buku-kas-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: buku-kas-${{ env.BUILD_MODE }}-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Upload Room schemas

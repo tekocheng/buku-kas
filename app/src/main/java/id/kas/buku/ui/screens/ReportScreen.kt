@@ -303,7 +303,11 @@ fun ReportScreen(
                 )
             }
         } else {
-            items(summary.referenceSummaries, key = { it.referenceCode }) { ref ->
+            items(
+                items = summary.referenceSummaries,
+                key = { it.referenceCode },
+                contentType = { "refRow" },
+            ) { ref ->
                 LedgerCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -1,7 +1,6 @@
 package id.kas.buku.ui.screens
 
 import android.Manifest
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,7 +48,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,6 +84,7 @@ fun SettingsScreen(
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val services by viewModel.allServices.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
+    val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
 
     var name by remember { mutableStateOf(profile.shopName) }
     var address by remember { mutableStateOf(profile.address) }
@@ -110,14 +109,13 @@ fun SettingsScreen(
     var testingPrint by remember { mutableStateOf(false) }
     var pendingBtAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
-    var confirmReplaceUri by remember { mutableStateOf<Uri?>(null) }
+    var confirmReplacePreview by remember { mutableStateOf<id.kas.buku.data.BackupPreview?>(null) }
 
     val versionLabel = remember(context) {
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             "v${info.versionName}"
-        }.getOrDefault("v1.1.0")
+        }.getOrDefault("v1.1.1")
     }
 
     val btPermLauncher = rememberLauncherForActivityResult(
@@ -150,7 +148,7 @@ fun SettingsScreen(
 
     val importJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
-    ) { uri -> if (uri != null) pendingImportUri = uri }
+    ) { uri -> if (uri != null) viewModel.inspectBackup(uri) }
 
     val existingCategories = remember(services) {
         (services.map { it.category } + listOf("Jasa", "Produk", "Paket")).distinct().take(8)
@@ -263,80 +261,90 @@ fun SettingsScreen(
         }
 
         item {
-            LedgerCard {
-                SectionLabel(
-                    text = "Daftar preset (${services.count { it.active }}/${services.size} aktif)",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { showTemplatePicker = true },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text("Template")
-                            }
-                            TextButton(
-                                onClick = { showAddService = true },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Icon(AppIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Tambah")
-                            }
+            SectionLabel(
+                text = "Daftar preset (${services.count { it.active }}/${services.size} aktif)",
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { showTemplatePicker = true },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text("Template")
                         }
-                    },
-                )
-                Spacer(Modifier.height(6.dp))
-                if (services.isEmpty()) {
+                        TextButton(
+                            onClick = { showAddService = true },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Icon(AppIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Tambah")
+                        }
+                    }
+                },
+            )
+        }
+
+        if (services.isEmpty()) {
+            item {
+                LedgerCard {
                     Text(
                         text = "Belum ada preset. Ketuk Tambah atau pilih Template usaha.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.ledgerColors.mutedText,
-                        modifier = Modifier.padding(vertical = 8.dp),
                     )
-                } else {
-                    services.forEachIndexed { idx, svc ->
-                        if (idx > 0) {
-                            HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { editingService = svc }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = svc.name,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = if (svc.active) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.ledgerColors.mutedText
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${svc.category} · ${Formatters.rupiah(svc.priceRupiah)}",
-                                    style = MaterialTheme.typography.bodySmall.tabular(),
-                                    color = MaterialTheme.ledgerColors.mutedText,
-                                )
-                            }
-                            Switch(
-                                checked = svc.active,
-                                onCheckedChange = { viewModel.toggleServiceActive(svc) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                    uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
-                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
-                                ),
-                                modifier = Modifier.scale(0.86f),
+                }
+            }
+        } else {
+            items(
+                items = services,
+                key = { it.id },
+                contentType = { "serviceRow" },
+            ) { svc ->
+                val priceLabel = remember(svc.category, svc.priceRupiah) {
+                    "${svc.category} · ${Formatters.rupiah(svc.priceRupiah)}"
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.ledgerColors.hairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingService = svc },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = svc.name,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                color = if (svc.active) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.ledgerColors.mutedText
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = priceLabel,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.ledgerColors.mutedText,
                             )
                         }
+                        Switch(
+                            checked = svc.active,
+                            onCheckedChange = { viewModel.toggleServiceActive(svc) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
+                            ),
+                        )
                     }
                 }
             }
@@ -433,14 +441,20 @@ fun SettingsScreen(
                 SectionLabel("Backup & Cloud")
                 Spacer(Modifier.height(6.dp))
                 val lastBackupLabel = if (profile.lastBackupEpochMs > 0L) {
-                    "Terakhir backup: ${Formatters.formatDateTime(profile.lastBackupEpochMs)}"
+                    "Backup lokal terakhir: ${Formatters.formatDateTime(profile.lastBackupEpochMs)}"
                 } else {
-                    "Belum pernah backup. Kirim ke Google Drive agar data aman."
+                    "Belum ada backup JSON lokal yang tercatat."
                 }
                 Text(
                     text = lastBackupLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (backupOverdue) MaterialTheme.ledgerColors.expense else MaterialTheme.ledgerColors.income,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Kirim ke Drive tidak memperbarui tanggal otomatis karena upload dikonfirmasi di aplikasi Drive.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.ledgerColors.mutedText,
                 )
                 Spacer(Modifier.height(12.dp))
                 val todayStamp = LocalDate.now().toString()
@@ -689,18 +703,27 @@ fun SettingsScreen(
         )
     }
 
-    val importUri = pendingImportUri
-    if (importUri != null) {
+    val backupPreview = pendingBackup
+    if (backupPreview != null) {
         AlertDialog(
-            onDismissRequest = { pendingImportUri = null },
+            onDismissRequest = viewModel::dismissPendingBackup,
             title = { Text("Mode restore JSON") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Isi file: ${backupPreview.serviceCount} preset, ${backupPreview.transactionCount} transaksi.",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (backupPreview.transactionCount == 0 && backupPreview.serviceCount == 0) {
+                            MaterialTheme.ledgerColors.expense
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
                     Text("Pilih cara mengimpor backup:")
                     Button(
                         onClick = {
-                            viewModel.importJson(importUri, RestoreMode.MERGE)
-                            pendingImportUri = null
+                            viewModel.importJson(backupPreview.uri, RestoreMode.MERGE)
+                            viewModel.dismissPendingBackup()
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -709,8 +732,8 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            confirmReplaceUri = importUri
-                            pendingImportUri = null
+                            confirmReplacePreview = backupPreview
+                            viewModel.dismissPendingBackup()
                         },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
@@ -722,24 +745,31 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { pendingImportUri = null }) { Text("Batal") }
+                TextButton(onClick = viewModel::dismissPendingBackup) { Text("Batal") }
             },
         )
     }
 
-    val replaceTarget = confirmReplaceUri
+    val replaceTarget = confirmReplacePreview
     if (replaceTarget != null) {
+        val isEmptyBackup = replaceTarget.transactionCount == 0 && replaceTarget.serviceCount == 0
         AlertDialog(
-            onDismissRequest = { confirmReplaceUri = null },
-            title = { Text("Ganti seluruh data?") },
+            onDismissRequest = { confirmReplacePreview = null },
+            title = { Text(if (isEmptyBackup) "Peringatan: backup kosong" else "Ganti seluruh data?") },
             text = {
-                Text("Semua transaksi dan preset di HP ini akan diganti dengan isi file backup. Proses otomatis dibatalkan jika file rusak.")
+                Text(
+                    if (isEmptyBackup) {
+                        "File ini berisi 0 preset dan 0 transaksi. Melanjutkan akan mengosongkan seluruh data di HP ini."
+                    } else {
+                        "Semua data di HP ini akan diganti dengan ${replaceTarget.serviceCount} preset dan ${replaceTarget.transactionCount} transaksi dari file backup."
+                    },
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.importJson(replaceTarget, RestoreMode.REPLACE)
-                        confirmReplaceUri = null
+                        viewModel.importJson(replaceTarget.uri, RestoreMode.REPLACE)
+                        confirmReplacePreview = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
                     shape = RoundedCornerShape(10.dp),
@@ -748,7 +778,7 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReplaceUri = null }) { Text("Batal") }
+                TextButton(onClick = { confirmReplacePreview = null }) { Text("Batal") }
             },
         )
     }

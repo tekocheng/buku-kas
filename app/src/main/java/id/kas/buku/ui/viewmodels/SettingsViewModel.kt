@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import id.kas.buku.data.AppDatabase
+import id.kas.buku.data.BackupPreview
 import id.kas.buku.data.BackupStorage
 import id.kas.buku.data.BusinessTemplate
 import id.kas.buku.data.BusinessTemplates
@@ -43,6 +44,9 @@ class SettingsViewModel(
 
     private val _status = MutableStateFlow(SettingsStatus())
     val status: StateFlow<SettingsStatus> = _status.asStateFlow()
+
+    private val _pendingBackup = MutableStateFlow<BackupPreview?>(null)
+    val pendingBackup: StateFlow<BackupPreview?> = _pendingBackup.asStateFlow()
 
     fun saveShopProfile(name: String, address: String, phone: String, footer: String) {
         shopPrefs.update {
@@ -165,14 +169,30 @@ class SettingsViewModel(
             val (chooser, count) = backupStorage.prepareCloudShareIntent(format)
             try {
                 context.startActivity(chooser)
-                if (format == ExportFormat.JSON) {
-                    shopPrefs.update { it.copy(lastBackupEpochMs = System.currentTimeMillis()) }
-                }
-                "Pilih Google Drive / aplikasi cloud ($count transaksi)."
+                "Pilih Google Drive / aplikasi cloud ($count transaksi). Konfirmasi upload di aplikasi tujuan."
             } catch (_: ActivityNotFoundException) {
                 throw IllegalStateException("Tidak ada aplikasi tujuan untuk menerima file backup.")
             }
         }
+    }
+
+    fun inspectBackup(uri: Uri) {
+        _status.value = SettingsStatus(busy = true)
+        viewModelScope.launch {
+            try {
+                _pendingBackup.value = backupStorage.inspectBackup(uri)
+                _status.value = SettingsStatus()
+            } catch (e: Exception) {
+                _status.value = SettingsStatus(
+                    message = e.message ?: "Format file backup tidak valid.",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun dismissPendingBackup() {
+        _pendingBackup.value = null
     }
 
     fun importJson(uri: Uri, mode: RestoreMode) {

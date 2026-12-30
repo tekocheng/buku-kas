@@ -22,8 +22,11 @@ import java.time.ZonedDateTime
 class FormattersAndBackupTest {
     @Test
     fun rupiahExpenseZeroAndPercentFormatting() {
+        assertEquals("Rp 0", Formatters.rupiah(0L))
         assertEquals("Rp 15.000", Formatters.rupiah(15_000L))
+        assertEquals("Rp 1.234.567.890", Formatters.rupiah(1_234_567_890L))
         assertEquals("-Rp 5.000", Formatters.rupiah(-5_000L))
+        assertEquals("-Rp 9.223.372.036.854.775.808", Formatters.rupiah(Long.MIN_VALUE))
         assertEquals("Rp 0", Formatters.expenseDisplay(0L))
         assertEquals("-Rp 20.000", Formatters.expenseDisplay(20_000L))
         assertEquals("+Rp 40.000", Formatters.signedRupiah(TransactionType.INCOME, 40_000L))

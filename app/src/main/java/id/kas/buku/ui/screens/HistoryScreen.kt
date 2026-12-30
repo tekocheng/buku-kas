@@ -238,7 +238,11 @@ fun HistoryScreen(
                 )
             }
         } else {
-            items(items, key = { it.id }) { tx ->
+            items(
+                items = items,
+                key = { it.id },
+                contentType = { "txRow" },
+            ) { tx ->
                 TransactionRow(
                     tx = tx,
                     onClick = { selectedTx = tx },
@@ -477,11 +481,13 @@ private fun TransactionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                val meta = buildList {
-                    add(Formatters.formatTime(tx.createdAtEpochMs))
-                    add(tx.paymentMethod.label)
-                    tx.plateNumber?.let { add(it) }
-                }.joinToString(" · ")
+                val meta = remember(tx.id, tx.createdAtEpochMs, tx.paymentMethod, tx.plateNumber) {
+                    buildList {
+                        add(Formatters.formatTime(tx.createdAtEpochMs))
+                        add(tx.paymentMethod.label)
+                        tx.plateNumber?.let { add(it) }
+                    }.joinToString(" · ")
+                }
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
@@ -490,8 +496,11 @@ private fun TransactionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val signedAmount = remember(tx.type, tx.amountRupiah) {
+                Formatters.signedRupiah(tx.type, tx.amountRupiah)
+            }
             Text(
-                text = Formatters.signedRupiah(tx.type, tx.amountRupiah),
+                text = signedAmount,
                 style = MaterialTheme.typography.titleMedium.tabular(),
                 color = accent,
                 maxLines = 1,

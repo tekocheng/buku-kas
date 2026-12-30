@@ -3,7 +3,6 @@ package id.kas.buku.util
 import id.kas.buku.data.ShopProfile
 import id.kas.buku.data.TransactionEntity
 import id.kas.buku.data.TransactionType
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -20,8 +19,20 @@ object Formatters {
     private val isoDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     fun rupiah(amount: Long): String {
-        val numberFormat = NumberFormat.getIntegerInstance(indonesiaLocale)
-        return if (amount < 0) "-Rp ${numberFormat.format(-amount)}" else "Rp ${numberFormat.format(amount)}"
+        val negative = amount < 0L
+        val digits = amount.toString().removePrefix("-")
+        val len = digits.length
+        val sb = StringBuilder(len + len / 3 + 4)
+        if (negative) sb.append('-')
+        sb.append("Rp ")
+        for (i in 0 until len) {
+            sb.append(digits[i])
+            val remaining = len - 1 - i
+            if (remaining > 0 && remaining % 3 == 0) {
+                sb.append('.')
+            }
+        }
+        return sb.toString()
     }
 
     fun signedRupiah(type: TransactionType, amount: Long): String =
