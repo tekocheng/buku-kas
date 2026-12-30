@@ -1,0 +1,68 @@
+package id.kas.buku.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ShopProfile(
+    val shopName: String = "Buku Kas",
+    val address: String = "",
+    val phone: String = "",
+    val receiptFooter: String = "Terima kasih atas transaksi Anda.",
+    val printerAddress: String = "",
+    val printerName: String = "",
+    val paperWidthMm: Int = 58,
+    val lastBackupEpochMs: Long = 0L,
+) {
+    val lineWidthChars: Int get() = if (paperWidthMm >= 80) 48 else 32
+
+    fun isBackupOverdue(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (lastBackupEpochMs <= 0L) return true
+        val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+        return (nowMs - lastBackupEpochMs) > sevenDaysMs
+    }
+}
+
+class ShopPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("shop_prefs", Context.MODE_PRIVATE)
+    private val _profile = MutableStateFlow(read())
+    val profile: StateFlow<ShopProfile> = _profile.asStateFlow()
+
+    fun update(transform: (ShopProfile) -> ShopProfile) {
+        val next = transform(_profile.value)
+        prefs.edit()
+            .putString(KEY_NAME, next.shopName.trim().ifEmpty { "Buku Kas" })
+            .putString(KEY_ADDRESS, next.address.trim())
+            .putString(KEY_PHONE, next.phone.trim())
+            .putString(KEY_FOOTER, next.receiptFooter.trim())
+            .putString(KEY_PRINTER_ADDR, next.printerAddress)
+            .putString(KEY_PRINTER_NAME, next.printerName)
+            .putInt(KEY_PAPER_WIDTH, if (next.paperWidthMm >= 80) 80 else 58)
+            .putLong(KEY_LAST_BACKUP, next.lastBackupEpochMs.coerceAtLeast(0L))
+            .apply()
+        _profile.value = read()
+    }
+
+    private fun read(): ShopProfile = ShopProfile(
+        shopName = prefs.getString(KEY_NAME, "Buku Kas").orEmpty().ifBlank { "Buku Kas" },
+        address = prefs.getString(KEY_ADDRESS, "").orEmpty(),
+        phone = prefs.getString(KEY_PHONE, "").orEmpty(),
+        receiptFooter = prefs.getString(KEY_FOOTER, "Terima kasih atas transaksi Anda.").orEmpty(),
+        printerAddress = prefs.getString(KEY_PRINTER_ADDR, "").orEmpty(),
+        printerName = prefs.getString(KEY_PRINTER_NAME, "").orEmpty(),
+        paperWidthMm = if (prefs.getInt(KEY_PAPER_WIDTH, 58) >= 80) 80 else 58,
+        lastBackupEpochMs = prefs.getLong(KEY_LAST_BACKUP, 0L),
+    )
+
+    private companion object {
+        const val KEY_NAME = "shop_name"
+        const val KEY_ADDRESS = "shop_address"
+        const val KEY_PHONE = "shop_phone"
+        const val KEY_FOOTER = "receipt_footer"
+        const val KEY_PRINTER_ADDR = "printer_address"
+        const val KEY_PRINTER_NAME = "printer_name"
+        const val KEY_PAPER_WIDTH = "paper_width_mm"
+        const val KEY_LAST_BACKUP = "last_backup_epoch_ms"
+    }
+}

@@ -1,0 +1,129 @@
+package id.kas.buku
+
+import id.kas.buku.data.ExpenseCategory
+import id.kas.buku.data.PaymentMethod
+import id.kas.buku.data.ShopProfile
+import id.kas.buku.data.TransactionEntity
+import id.kas.buku.data.TransactionType
+import id.kas.buku.util.EscPosEncoder
+import id.kas.buku.util.Formatters
+import id.kas.buku.util.ReportAggregator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class ThermalAndReportTest {
+    @Test
+    fun receiptRespectsLineWidthFor58mmAnd80mm() {
+        val tx = TransactionEntity(
+            id = 42L,
+            exportUuid = "tx-42",
+            type = TransactionType.INCOME,
+            amountRupiah = 75_000L,
+            paymentMethod = PaymentMethod.QRIS,
+            serviceNameSnapshot = "Paket Express",
+            plateNumber = "NOTA 42",
+            customerName = "Budi",
+            note = "Tolong bungkus terpisah dan beri catatan khusus pelanggan",
+            createdAtEpochMs = ZonedDateTime.of(2026, 12, 30, 10, 15, 0, 0, ZoneId.of("Asia/Makassar"))
+                .toInstant().toEpochMilli(),
+        )
+        val profile58 = ShopProfile(
+            shopName = "Usaha Maju",
+            address = "Jl. Sudirman No 123 Makassar",
+            paperWidthMm = 58,
+        )
+        val receipt58 = Formatters.buildReceiptText(tx, profile58, zoneId = ZoneId.of("Asia/Makassar"))
+        assertTrue(receipt58.lines().all { it.length <= 32 })
+
+        val profile80 = profile58.copy(paperWidthMm = 80)
+        val receipt80 = Formatters.buildReceiptText(tx, profile80, zoneId = ZoneId.of("Asia/Makassar"))
+        assertTrue(receipt80.lines().all { it.length <= 48 })
+    }
+
+    @Test
+    fun escPosEncoderEmitsInitAsciiAndCutBytes() {
+        val bytes = EscPosEncoder.encodeText("Buku Kas — Usaha • OK")
+        assertEquals(0x1B.toByte(), bytes[0])
+        assertEquals(0x40.toByte(), bytes[1])
+        val body = bytes.copyOfRange(5, bytes.size - 8).toString(Charsets.US_ASCII)
+        assertTrue(body.contains("Buku Kas - Usaha * OK"))
+        assertTrue(bytes.takeLast(4) == listOf<Byte>(0x1D, 0x56, 0x41, 0x10))
+    }
+
+    @Test
+    fun reportAggregatorHandlesEmptyListWithZeroPercent() {
+        val day = LocalDate.of(2026, 12, 30)
+        val summary = ReportAggregator.summarize(emptyList(), day, day, ZoneId.of("Asia/Makassar"))
+        assertEquals(0L, summary.incomeRupiah)
+        assertEquals(0L, summary.expenseRupiah)
+        assertEquals(0L, summary.netProfitRupiah)
+        assertEquals(PaymentMethod.entries.size, summary.paymentTotals.size)
+        assertTrue(summary.paymentTotals.all { it.totalRupiah == 0L && it.count == 0 && it.percentOfIncome == 0 })
+    }
+
+    @Test
+    fun reportAggregatorComputesPercentagesAndGroupsNormalizedReferences() {
+        val zone = ZoneId.of("Asia/Makassar")
+        val d1 = ZonedDateTime.of(2026, 12, 29, 23, 30, 0, 0, zone).toInstant().toEpochMilli()
+        val d2 = ZonedDateTime.of(2026, 12, 30, 0, 30, 0, 0, zone).toInstant().toEpochMilli()
+        val rows = listOf(
+            TransactionEntity(
+                id = 1L,
+                exportUuid = "1",
+                type = TransactionType.INCOME,
+                amountRupiah = 140_000L,
+                paymentMethod = PaymentMethod.QRIS,
+                serviceNameSnapshot = "Paket A",
+                plateNumber = "b 1234 ab",
+                customerName = "Andi",
+                createdAtEpochMs = d1,
+            ),
+            TransactionEntity(
+                id = 2L,
+                exportUuid = "2",
+                type = TransactionType.INCOME,
+                amountRupiah = 25_000L,
+                paymentMethod = PaymentMethod.TUNAI,
+                serviceNameSnapshot = "Jasa B",
+                plateNumber = "B 1234  AB",
+                customerName = "",
+                createdAtEpochMs = d2,
+            ),
+            TransactionEntity(
+                id = 3L,
+                exportUuid = "3",
+                type = TransactionType.EXPENSE,
+                amountRupiah = 20_000L,
+                paymentMethod = PaymentMethod.TUNAI,
+                serviceNameSnapshot = "Bahan",
+                expenseCategory = ExpenseCategory.BAHAN_OPERASIONAL,
+                createdAtEpochMs = d2,
+            ),
+        )
+
+        val summary = ReportAggregator.summarize(
+            rows,
+            LocalDate.of(2026, 12, 29),
+            LocalDate.of(2026, 12, 30),
+            zone,
+        )
+
+        assertEquals(165_000L, summary.incomeRupiah)
+        assertEquals(20_000L, summary.expenseRupiah)
+        assertEquals(145_000L, summary.netProfitRupiah)
+        assertEquals(15, summary.paymentTotals.first { it.method == PaymentMethod.TUNAI }.percentOfIncome)
+        assertEquals(85, summary.paymentTotals.first { it.method == PaymentMethod.QRIS }.percentOfIncome)
+        assertEquals(0, summary.paymentTotals.first { it.method == PaymentMethod.TRANSFER }.percentOfIncome)
+
+        assertEquals(1, summary.referenceSummaries.size)
+        val ref = summary.referenceSummaries.single()
+        assertEquals("B 1234 AB", ref.referenceCode)
+        assertEquals(2, ref.visits)
+        assertEquals(165_000L, ref.totalSpentRupiah)
+        assertEquals("Andi", ref.customerName)
+    }
+}

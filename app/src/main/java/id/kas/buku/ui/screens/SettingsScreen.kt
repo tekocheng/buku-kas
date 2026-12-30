@@ -1,0 +1,873 @@
+package id.kas.buku.ui.screens
+
+import android.Manifest
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.kas.buku.data.BusinessTemplate
+import id.kas.buku.data.BusinessTemplates
+import id.kas.buku.data.ExportFormat
+import id.kas.buku.data.RestoreMode
+import id.kas.buku.data.ServiceEntity
+import id.kas.buku.data.ShopProfile
+import id.kas.buku.ui.components.LedgerCard
+import id.kas.buku.ui.components.SectionLabel
+import id.kas.buku.ui.components.SegmentedTabs
+import id.kas.buku.ui.icons.AppIcons
+import id.kas.buku.ui.theme.ledgerColors
+import id.kas.buku.ui.theme.tabular
+import id.kas.buku.ui.viewmodels.SettingsViewModel
+import id.kas.buku.util.BluetoothThermalPrinter
+import id.kas.buku.util.Formatters
+import id.kas.buku.util.PairedPrinter
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val services by viewModel.allServices.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+
+    var name by remember { mutableStateOf(profile.shopName) }
+    var address by remember { mutableStateOf(profile.address) }
+    var phone by remember { mutableStateOf(profile.phone) }
+    var footer by remember { mutableStateOf(profile.receiptFooter) }
+
+    LaunchedEffect(profile) {
+        name = profile.shopName
+        address = profile.address
+        phone = profile.phone
+        footer = profile.receiptFooter
+    }
+
+    var editingService by remember { mutableStateOf<ServiceEntity?>(null) }
+    var deletingService by remember { mutableStateOf<ServiceEntity?>(null) }
+    var showAddService by remember { mutableStateOf(false) }
+    var showTemplatePicker by remember { mutableStateOf(false) }
+    var pendingTemplate by remember { mutableStateOf<BusinessTemplate?>(null) }
+
+    var showPrinterPicker by remember { mutableStateOf(false) }
+    var pairedPrinters by remember { mutableStateOf<List<PairedPrinter>>(emptyList()) }
+    var testingPrint by remember { mutableStateOf(false) }
+    var pendingBtAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var confirmReplaceUri by remember { mutableStateOf<Uri?>(null) }
+
+    val versionLabel = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "v${info.versionName}"
+        }.getOrDefault("v1.1.0")
+    }
+
+    val btPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            pendingBtAction?.invoke()
+        } else {
+            viewModel.showMessage("Izin Bluetooth diperlukan untuk mengakses printer.", isError = true)
+        }
+        pendingBtAction = null
+    }
+
+    fun withBtPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !BluetoothThermalPrinter.hasPermission(context)) {
+            pendingBtAction = action
+            btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            action()
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> if (uri != null) viewModel.exportJson(uri) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri -> if (uri != null) viewModel.exportCsv(uri) }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) pendingImportUri = uri }
+
+    val existingCategories = remember(services) {
+        (services.map { it.category } + listOf("Jasa", "Produk", "Paket")).distinct().take(8)
+    }
+    val backupOverdue = profile.isBackupOverdue()
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text(
+                text = "Pengaturan",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+
+        if (status.busy || status.message != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (status.isError) MaterialTheme.ledgerColors.expenseContainer else MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.ledgerColors.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (status.busy) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Memproses...", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text(
+                                    text = status.message.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (status.isError) {
+                                        MaterialTheme.ledgerColors.expense
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                )
+                            }
+                        }
+                        if (!status.busy) {
+                            TextButton(onClick = viewModel::clearMessage) { Text("OK") }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            LedgerCard {
+                SectionLabel("Profil usaha & nota")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nama usaha") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Alamat") },
+                    maxLines = 2,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("No. telepon / WA usaha") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = footer,
+                    onValueChange = { footer = it },
+                    label = { Text("Catatan kaki nota") },
+                    maxLines = 2,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { viewModel.saveShopProfile(name, address, phone, footer) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text("Simpan profil")
+                }
+            }
+        }
+
+        item {
+            LedgerCard {
+                SectionLabel(
+                    text = "Daftar preset (${services.count { it.active }}/${services.size} aktif)",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { showTemplatePicker = true },
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text("Template")
+                            }
+                            TextButton(
+                                onClick = { showAddService = true },
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Icon(AppIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Tambah")
+                            }
+                        }
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+                if (services.isEmpty()) {
+                    Text(
+                        text = "Belum ada preset. Ketuk Tambah atau pilih Template usaha.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.mutedText,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    services.forEachIndexed { idx, svc ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editingService = svc }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = svc.name,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = if (svc.active) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.ledgerColors.mutedText
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${svc.category} · ${Formatters.rupiah(svc.priceRupiah)}",
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = MaterialTheme.ledgerColors.mutedText,
+                                )
+                            }
+                            Switch(
+                                checked = svc.active,
+                                onCheckedChange = { viewModel.toggleServiceActive(svc) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
+                                ),
+                                modifier = Modifier.scale(0.86f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            LedgerCard {
+                SectionLabel("Printer thermal Bluetooth")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (profile.printerAddress.isBlank()) {
+                        "Belum ada printer dipilih."
+                    } else {
+                        "${profile.printerName} (${profile.printerAddress})"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Lebar kertas",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.ledgerColors.mutedText,
+                )
+                Spacer(Modifier.height(6.dp))
+                SegmentedTabs(
+                    items = listOf(58, 80),
+                    selected = profile.paperWidthMm,
+                    label = { "${it}mm" },
+                    onSelect = viewModel::setPaperWidth,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            withBtPermission {
+                                BluetoothThermalPrinter.listPairedDevices(context)
+                                    .onSuccess { list ->
+                                        pairedPrinters = list
+                                        showPrinterPicker = true
+                                    }
+                                    .onFailure { err ->
+                                        viewModel.showMessage(err.message ?: "Gagal membaca perangkat Bluetooth.", isError = true)
+                                    }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pilih")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            withBtPermission {
+                                testingPrint = true
+                                scope.launch {
+                                    val sample = buildTestReceipt(profile)
+                                    BluetoothThermalPrinter.printText(context, profile.printerAddress, sample)
+                                        .onSuccess { viewModel.showMessage("Tes cetak terkirim.") }
+                                        .onFailure { err ->
+                                            viewModel.showMessage(err.message ?: "Tes cetak gagal.", isError = true)
+                                        }
+                                    testingPrint = false
+                                }
+                            }
+                        },
+                        enabled = profile.printerAddress.isNotBlank() && !testingPrint,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (testingPrint) "Mencetak..." else "Tes cetak")
+                    }
+                }
+                if (profile.printerAddress.isNotBlank()) {
+                    TextButton(
+                        onClick = viewModel::clearPrinter,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text("Lepas printer")
+                    }
+                }
+            }
+        }
+
+        item {
+            LedgerCard {
+                SectionLabel("Backup & Cloud")
+                Spacer(Modifier.height(6.dp))
+                val lastBackupLabel = if (profile.lastBackupEpochMs > 0L) {
+                    "Terakhir backup: ${Formatters.formatDateTime(profile.lastBackupEpochMs)}"
+                } else {
+                    "Belum pernah backup. Kirim ke Google Drive agar data aman."
+                }
+                Text(
+                    text = lastBackupLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (backupOverdue) MaterialTheme.ledgerColors.expense else MaterialTheme.ledgerColors.income,
+                )
+                Spacer(Modifier.height(12.dp))
+                val todayStamp = LocalDate.now().toString()
+                Button(
+                    onClick = { viewModel.shareBackupToCloud(context, ExportFormat.JSON) },
+                    enabled = !status.busy,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(AppIcons.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kirim backup ke Drive / Cloud")
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.shareBackupToCloud(context, ExportFormat.CSV) },
+                    enabled = !status.busy,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(AppIcons.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kirim laporan CSV ke Cloud")
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { exportJsonLauncher.launch("buku-kas-$todayStamp.json") },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("JSON lokal")
+                    }
+                    OutlinedButton(
+                        onClick = { exportCsvLauncher.launch("laporan-kas-$todayStamp.csv") },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("CSV lokal")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                    enabled = !status.busy,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(AppIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Restore dari backup JSON")
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Buku Kas $versionLabel · Data tersimpan lokal di perangkat",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.ledgerColors.mutedText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            )
+        }
+    }
+
+    if (showAddService || editingService != null) {
+        ServiceFormDialog(
+            existing = editingService,
+            suggestedCategories = existingCategories,
+            onDismiss = {
+                showAddService = false
+                editingService = null
+            },
+            onSave = { svcName, categoryRaw, priceRaw ->
+                val err = viewModel.saveService(editingService, svcName, categoryRaw, priceRaw)
+                if (err == null) {
+                    showAddService = false
+                    editingService = null
+                }
+                err
+            },
+            onRequestDelete = { target ->
+                editingService = null
+                deletingService = target
+            },
+        )
+    }
+
+    val deleteTarget = deletingService
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { deletingService = null },
+            title = { Text("Hapus preset?") },
+            text = {
+                Text("\"${deleteTarget.name}\" akan dihapus dari daftar preset. Transaksi lama tetap tersimpan aman.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteService(deleteTarget)
+                        deletingService = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingService = null }) { Text("Batal") }
+            },
+        )
+    }
+
+    if (showTemplatePicker) {
+        AlertDialog(
+            onDismissRequest = { showTemplatePicker = false },
+            title = { Text("Pilih template usaha") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    BusinessTemplates.ALL.forEachIndexed { idx, tpl ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    pendingTemplate = tpl
+                                    showTemplatePicker = false
+                                }
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(tpl.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "${tpl.items.size} item",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.ledgerColors.mutedText,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTemplatePicker = false }) { Text("Tutup") }
+            },
+        )
+    }
+
+    val tpl = pendingTemplate
+    if (tpl != null) {
+        AlertDialog(
+            onDismissRequest = { pendingTemplate = null },
+            title = { Text("Muat template ${tpl.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pilih cara menerapkan ${tpl.items.size} preset:")
+                    Button(
+                        onClick = {
+                            viewModel.applyTemplate(tpl, replaceAll = false)
+                            pendingTemplate = null
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Tambah yang belum ada")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.applyTemplate(tpl, replaceAll = true)
+                            pendingTemplate = null
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
+                        border = BorderStroke(1.dp, MaterialTheme.ledgerColors.expense.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Ganti seluruh preset")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingTemplate = null }) { Text("Batal") }
+            },
+        )
+    }
+
+    if (showPrinterPicker) {
+        AlertDialog(
+            onDismissRequest = { showPrinterPicker = false },
+            title = { Text("Pilih printer Bluetooth") },
+            text = {
+                if (pairedPrinters.isEmpty()) {
+                    Text("Belum ada perangkat paired. Pasangkan printer thermal dari Pengaturan Bluetooth Android dulu.")
+                } else {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        pairedPrinters.forEach { printer ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.savePrinter(printer.name, printer.address, profile.paperWidthMm)
+                                        showPrinterPicker = false
+                                    }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(printer.name, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        printer.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.ledgerColors.mutedText,
+                                    )
+                                }
+                                if (printer.address == profile.printerAddress) {
+                                    Icon(
+                                        AppIcons.Check,
+                                        contentDescription = "Terpilih",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrinterPicker = false }) { Text("Tutup") }
+            },
+        )
+    }
+
+    val importUri = pendingImportUri
+    if (importUri != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("Mode restore JSON") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pilih cara mengimpor backup:")
+                    Button(
+                        onClick = {
+                            viewModel.importJson(importUri, RestoreMode.MERGE)
+                            pendingImportUri = null
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Gabung data (aman, skip duplikat)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            confirmReplaceUri = importUri
+                            pendingImportUri = null
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
+                        border = BorderStroke(1.dp, MaterialTheme.ledgerColors.expense.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Ganti seluruh data")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingImportUri = null }) { Text("Batal") }
+            },
+        )
+    }
+
+    val replaceTarget = confirmReplaceUri
+    if (replaceTarget != null) {
+        AlertDialog(
+            onDismissRequest = { confirmReplaceUri = null },
+            title = { Text("Ganti seluruh data?") },
+            text = {
+                Text("Semua transaksi dan preset di HP ini akan diganti dengan isi file backup. Proses otomatis dibatalkan jika file rusak.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.importJson(replaceTarget, RestoreMode.REPLACE)
+                        confirmReplaceUri = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Ya, ganti")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplaceUri = null }) { Text("Batal") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ServiceFormDialog(
+    existing: ServiceEntity?,
+    suggestedCategories: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> String?,
+    onRequestDelete: (ServiceEntity) -> Unit,
+) {
+    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var category by remember { mutableStateOf(existing?.category ?: "Jasa") }
+    var price by remember { mutableStateOf(existing?.priceRupiah?.toString().orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Tambah preset" else "Ubah preset") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = null },
+                    label = { Text("Nama item / layanan") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("Kategori") },
+                    placeholder = { Text("Jasa, Produk, Kiloan, dll") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(suggestedCategories) { cat ->
+                        val active = cat.equals(category.trim(), ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.ledgerColors.hairline,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clickable { category = cat },
+                        ) {
+                            Text(
+                                text = cat,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = price,
+                    onValueChange = { price = it.filter(Char::isDigit).take(12); error = null },
+                    label = { Text("Harga (Rp)") },
+                    prefix = { Text("Rp ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.expense,
+                    )
+                }
+                if (existing != null) {
+                    OutlinedButton(
+                        onClick = { onRequestDelete(existing) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
+                        border = BorderStroke(1.dp, MaterialTheme.ledgerColors.expense.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Icon(AppIcons.Trash, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Hapus preset permanen")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { error = onSave(name, category, price) },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        },
+    )
+}
+
+private fun buildTestReceipt(profile: ShopProfile): String {
+    val line = "-".repeat(profile.lineWidthChars)
+    return listOf(
+        profile.shopName,
+        line,
+        "Tes cetak printer thermal ${profile.paperWidthMm}mm",
+        "Status: OK",
+        line,
+    ).joinToString("\n")
+}
