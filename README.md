@@ -1,36 +1,63 @@
 # Buku Kas
 
-Aplikasi Android offline-first untuk pencatatan pemasukan, pengeluaran, preset layanan bebas edit & hapus, rekap laporan, riwayat referensi/plat, nota (WhatsApp / printer thermal Bluetooth ESC/POS 58mm & 80mm), dan **sync otomatis Google Drive (`appDataFolder`)** untuk berbagai usaha kecil (UMKM).
+Aplikasi Android pencatatan kas offline untuk usaha kecil tanpa komputer kasir (carwash, laundry, bengkel, barbershop, warung, toko ATK, dan lainnya).
 
-- **Package ID:** `id.kas.buku` (debug: `id.kas.buku.debug`)
-- **Stack:** Kotlin, Jetpack Compose (`HorizontalPager` + Material 3), Room `2.8.5` + KSP `2.3.16`, Kotlinx Serialization, WorkManager `2.12.0`, Google Identity `AuthorizationClient` (`play-services-auth:22.0.0`) + REST `HttpURLConnection` murni (tanpa SDK Drive besar).
-- **Min/Target/Compile SDK:** `26` / `35` / `37`
+<p align="center">
+  <img src="assets/buku-kas-promo.jpg" alt="Pratinjau aplikasi Buku Kas pada layar Kasir dan Rekap" width="420" />
+</p>
 
-## Setup Sync Otomatis Google Drive (OAuth)
+## Unduh
 
-1. Buat release keystore permanen di komputer lokal (simpan backup offline, **jangan** commit `.jks` ke git):
+Ambil `BukuKas-v1.0.0.apk` (1,63 MB, R8 release-signed) dan `SHA256SUMS.txt` dari [Releases](https://github.com/tekocheng/buku-kas/releases/latest).
+
+## Fitur
+
+- **Kasir cepat:** pilih preset atau isi item manual, atur metode bayar (Tunai, QRIS, Transfer), lalu simpan dari panel bawah tanpa menggulir halaman.
+- **Pencatatan biaya:** pisahkan pemasukan dan pengeluaran untuk melihat laba bersih harian.
+- **20 template usaha (117 item):** Umum / Jasa, Cuci Kendaraan, Laundry, Bengkel, Barbershop, Kedai, Toko ATK & Fotokopi, Warung / Sembako, Konter HP, Kuliner PO, Warteg, Cuci Sepatu & Tas, Jastip, Jahit / Permak, Salon, Depot Air & Gas LPG, Toko Bangunan Kecil, Pet Shop, Rental, dan Gerobak. Dilengkapi kotak pencarian template.
+- **Preset fleksibel:** tambah, ubah, sembunyikan sementara, atau hapus permanen. Kategori memakai teks bebas, dan riwayat transaksi lama tetap aman karena menyimpan salinan nama item.
+- **Riwayat & rekap:** cari transaksi berdasarkan kode/plat/meja, item, atau pelanggan; filter per tanggal, tipe, dan metode bayar. Lihat ringkasan harian, mingguan, bulanan, atau rentang kustom beserta grafik batang dan porsi persentase metode bayar.
+- **Nota WhatsApp & printer thermal:** bagikan nota lewat WhatsApp (`wa.me` atau share sheet) atau cetak ke printer Bluetooth ESC/POS 58mm dan 80mm.
+- **Backup lokal & Google Drive:** ekspor/impor JSON (dengan pratinjau jumlah data dan pilihan gabung/ganti) dan ekspor CSV ramah Excel. Opsional sync otomatis ke Google Drive (`appDataFolder`, menyimpan 7 snapshot terbaru).
+- **Ringan di HP lama:** geser antar tab lewat `HorizontalPager`, Material You (Monet) otomatis di Android 12+ dengan fallback palet teal/charcoal di Android 8–11, ABI `arm64-v8a` & `armeabi-v7a`, dan Baseline Profile bawaan.
+
+## Spesifikasi teknis
+
+- Package ID: `id.kas.buku` (`id.kas.buku.debug` untuk build debug)
+- Android: `minSdk 26` (Android 8.0+), `targetSdk 35`, `compileSdk 37`
+- Stack: Kotlin, Jetpack Compose (Material 3), Room `2.8.5` + KSP `2.3.16`, Kotlinx Serialization, WorkManager `2.12.0`, Google Identity `AuthorizationClient` (`play-services-auth:22.0.0`) + `HttpURLConnection` REST (tanpa SDK Drive besar)
+
+## Setup sync otomatis Google Drive
+
+Tombol sync Google Drive memerlukan keystore rilis tetap dan OAuth Client ID Android di Google Cloud Console:
+
+1. Buat keystore rilis di komputer lokal dan simpan salinan offline (jangan commit `.jks` ke repo):
    ```bash
    keytool -genkeypair -v -keystore release.jks -alias bukukas -keyalg RSA -keysize 2048 -validity 10000
    keytool -list -v -keystore release.jks -alias bukukas | grep SHA1
    ```
-2. Isi 4 GitHub Secrets di repo (`Settings → Secrets and variables → Actions`):
-   - `ANDROID_KEYSTORE_BASE64` (`base64 -w0 release.jks`)
+2. Isi 4 GitHub Secrets di `Settings → Secrets and variables → Actions`:
+   - `ANDROID_KEYSTORE_BASE64` (hasil `base64 -w0 release.jks`)
    - `ANDROID_KEYSTORE_PASSWORD`
-   - `KEY_ALIAS` (`bukukas`)
+   - `KEY_ALIAS`
    - `KEY_PASSWORD`
 3. Di [Google Cloud Console](https://console.cloud.google.com/):
-   - Aktifkan **Google Drive API**.
-   - Konfigurasi **OAuth consent screen** (External, nama `Buku Kas`, support email, scope `https://www.googleapis.com/auth/drive.appdata`).
-   - Buat **OAuth Client ID** bertipe **Android**: package `id.kas.buku` + `SHA-1` dari langkah 1. (Saat nanti di Play Store, tambahkan juga SHA-1 *App signing key* dari Play Console.)
+   - Aktifkan Google Drive API.
+   - Atur OAuth consent screen (External, scope `https://www.googleapis.com/auth/drive.appdata`, dan masukkan akun Gmail Anda ke Test users selama mode Testing).
+   - Buat OAuth client ID bertipe Android dengan package `id.kas.buku` dan SHA-1 dari langkah 1.
 4. Jalankan workflow manual `build-android.yml` dengan `build_mode = release-signed`.
 
-## Versi
+## Skema versi
 
-- Basis stabil: `1.0.0` (bisa dioverride via env `APP_VERSION_NAME` & `APP_VERSION_CODE`).
-- Build CI/commit otomatis: `1.0.0-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>` (`fetch-depth: 0` di workflow CI).
+- Rilis stabil memakai `1.0.0` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
+- Build CI/commit menghasilkan `1.0.0-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
 
 ## Build & test
 
 ```bash
 gradle --no-daemon --console=plain testDebugUnitTest assembleRelease -PallowDebugSigning=true
 ```
+
+## Lisensi
+
+[MIT License](LICENSE)
