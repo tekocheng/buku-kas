@@ -1,8 +1,10 @@
 package id.kas.buku.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -55,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.kas.buku.cloud.DriveAuth
+import id.kas.buku.cloud.DriveTokenResult
 import id.kas.buku.data.BusinessTemplate
 import id.kas.buku.data.BusinessTemplates
 import id.kas.buku.data.ExportFormat
@@ -85,6 +89,7 @@ fun SettingsScreen(
     val services by viewModel.allServices.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
+    val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
 
     var name by remember { mutableStateOf(profile.shopName) }
     var address by remember { mutableStateOf(profile.address) }
@@ -108,6 +113,36 @@ fun SettingsScreen(
     var pairedPrinters by remember { mutableStateOf<List<PairedPrinter>>(emptyList()) }
     var testingPrint by remember { mutableStateOf(false) }
     var pendingBtAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingDriveTokenAction by remember { mutableStateOf<((String) -> Unit)?>(null) }
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val action = pendingDriveTokenAction
+        pendingDriveTokenAction = null
+        if (result.resultCode == Activity.RESULT_OK && action != null) {
+            DriveAuth.extractTokenFromIntent(context, result.data)
+                .onSuccess(action)
+                .onFailure { err ->
+                    viewModel.showMessage(err.message ?: "Gagal mengambil token Google Drive.", isError = true)
+                }
+        } else if (result.resultCode != Activity.RESULT_OK) {
+            viewModel.showMessage("Izin Google Drive dibatalkan.", isError = true)
+        }
+    }
+
+    fun withDriveToken(onToken: (String) -> Unit) {
+        scope.launch {
+            when (val res = DriveAuth.requestToken(context)) {
+                is DriveTokenResult.Token -> onToken(res.accessToken)
+                is DriveTokenResult.NeedsConsent -> {
+                    pendingDriveTokenAction = onToken
+                    driveConsentLauncher.launch(IntentSenderRequest.Builder(res.pendingIntent).build())
+                }
+                is DriveTokenResult.Failure -> viewModel.showMessage(res.message, isError = true)
+            }
+        }
+    }
 
     var confirmReplacePreview by remember { mutableStateOf<id.kas.buku.data.BackupPreview?>(null) }
 
@@ -440,46 +475,95 @@ fun SettingsScreen(
             LedgerCard {
                 SectionLabel("Backup & Cloud")
                 Spacer(Modifier.height(6.dp))
-                val lastBackupLabel = if (profile.lastBackupEpochMs > 0L) {
-                    "Backup lokal terakhir: ${Formatters.formatDateTime(profile.lastBackupEpochMs)}"
-                } else {
-                    "Belum ada backup JSON lokal yang tercatat."
+                val syncStatusText = when {
+                    profile.lastCloudSyncEpochMs > 0L ->
+                        "Sync Drive terakhir: ${Formatters.formatDateTime(profile.lastCloudSyncEpochMs)}"
+                    profile.lastBackupEpochMs > 0L ->
+                        "Backup lokal terakhir: ${Formatters.formatDateTime(profile.lastBackupEpochMs)}"
+                    else -> "Belum ada backup otomatis atau lokal yang tercatat."
                 }
                 Text(
-                    text = lastBackupLabel,
+                    text = syncStatusText,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (backupOverdue) MaterialTheme.ledgerColors.expense else MaterialTheme.ledgerColors.income,
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Kirim ke Drive tidak memperbarui tanggal otomatis karena upload dikonfirmasi di aplikasi Drive.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.ledgerColors.mutedText,
-                )
-                Spacer(Modifier.height(12.dp))
+                if (profile.lastCloudError.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = profile.lastCloudError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.expense,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sync otomatis Google Drive",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Simpan 7 snapshot terbaru di appDataFolder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.ledgerColors.mutedText,
+                        )
+                    }
+                    Switch(
+                        checked = profile.driveSyncEnabled,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                withDriveToken { token -> viewModel.syncNowToDrive(context, token) }
+                            } else {
+                                viewModel.disableDriveSync(context)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
+                        ),
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { withDriveToken { token -> viewModel.syncNowToDrive(context, token) } },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sync sekarang")
+                    }
+                    OutlinedButton(
+                        onClick = { withDriveToken { token -> viewModel.loadDriveBackups(token) } },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("Restore Drive")
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                Spacer(Modifier.height(10.dp))
                 val todayStamp = LocalDate.now().toString()
-                Button(
-                    onClick = { viewModel.shareBackupToCloud(context, ExportFormat.JSON) },
-                    enabled = !status.busy,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Icon(AppIcons.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Kirim backup ke Drive / Cloud")
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { viewModel.shareBackupToCloud(context, ExportFormat.CSV) },
-                    enabled = !status.busy,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Icon(AppIcons.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Kirim laporan CSV ke Cloud")
-                }
-                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -506,15 +590,28 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
-                    enabled = !status.busy,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(AppIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Restore dari backup JSON")
+                    OutlinedButton(
+                        onClick = { viewModel.shareBackupToCloud(context, ExportFormat.CSV) },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text("Bagikan CSV")
+                    }
+                    OutlinedButton(
+                        onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                        enabled = !status.busy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(AppIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Restore lokal")
+                    }
                 }
             }
         }
@@ -703,6 +800,45 @@ fun SettingsScreen(
         )
     }
 
+    val driveList = driveBackups
+    if (driveList != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDriveBackups,
+            title = { Text("Pilih backup Google Drive") },
+            text = {
+                if (driveList.isEmpty()) {
+                    Text("Belum ada snapshot backup di Google Drive (appDataFolder).")
+                } else {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        driveList.forEachIndexed { idx, entry ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        withDriveToken { token ->
+                                            viewModel.downloadDriveBackupForRestore(token, entry)
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                Text(entry.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                                Text(
+                                    text = "${entry.createdTime.take(19).replace('T', ' ')} · ${entry.size} B",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.ledgerColors.mutedText,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissDriveBackups) { Text("Tutup") }
+            },
+        )
+    }
+
     val backupPreview = pendingBackup
     if (backupPreview != null) {
         AlertDialog(
@@ -711,7 +847,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Isi file: ${backupPreview.serviceCount} preset, ${backupPreview.transactionCount} transaksi.",
+                        text = "${backupPreview.label}: ${backupPreview.serviceCount} preset, ${backupPreview.transactionCount} transaksi.",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = if (backupPreview.transactionCount == 0 && backupPreview.serviceCount == 0) {
                             MaterialTheme.ledgerColors.expense
@@ -722,7 +858,7 @@ fun SettingsScreen(
                     Text("Pilih cara mengimpor backup:")
                     Button(
                         onClick = {
-                            viewModel.importJson(backupPreview.uri, RestoreMode.MERGE)
+                            viewModel.importPreview(backupPreview, RestoreMode.MERGE)
                             viewModel.dismissPendingBackup()
                         },
                         shape = RoundedCornerShape(10.dp),
@@ -768,7 +904,7 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.importJson(replaceTarget.uri, RestoreMode.REPLACE)
+                        viewModel.importPreview(replaceTarget, RestoreMode.REPLACE)
                         confirmReplacePreview = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),

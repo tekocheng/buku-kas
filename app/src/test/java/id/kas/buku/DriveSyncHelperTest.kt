@@ -1,0 +1,65 @@
+package id.kas.buku
+
+import id.kas.buku.cloud.DriveBackupPlanner
+import id.kas.buku.cloud.DriveFileEntry
+import id.kas.buku.data.ShopProfile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+class DriveSyncHelperTest {
+    @Test
+    fun parseFileListHandlesValidResponse() {
+        val raw = """
+            {
+              "files": [
+                {"id": "f1", "name": "buku-kas-2026-12-30-120000.json", "createdTime": "2026-12-30T04:00:00Z", "size": "1234"}
+              ]
+            }
+        """.trimIndent()
+        val files = DriveBackupPlanner.parseFileList(raw)
+        assertEquals(1, files.size)
+        assertEquals("f1", files.single().id)
+        assertEquals("1234", files.single().size)
+    }
+
+    @Test(expected = IOException::class)
+    fun parseFileListRejectsMalformedJson() {
+        DriveBackupPlanner.parseFileList("{not valid")
+    }
+
+    @Test
+    fun selectBackupsToDeleteKeepsNewestSeven() {
+        val files = (1..10).map { i ->
+            val day = i.toString().padStart(2, '0')
+            DriveFileEntry(id = "id-$day", name = "buku-kas-2026-12-$day.json", createdTime = "2026-12-${day}T00:00:00Z")
+        }
+        val toDelete = DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 7)
+        assertEquals(listOf("id-03", "id-02", "id-01"), toDelete.map { it.id })
+        assertTrue(DriveBackupPlanner.selectBackupsToDelete(files.take(7), keepCount = 7).isEmpty())
+    }
+
+    @Test
+    fun buildMultipartBodyContainsAppDataFolderAndJson() {
+        val bytes = DriveBackupPlanner.buildMultipartBody(
+            fileName = "buku-kas-test.json",
+            contentJson = """{"schemaVersion":1}""",
+            boundary = "bnd123",
+        )
+        val text = bytes.toString(Charsets.UTF_8)
+        assertTrue(text.contains("--bnd123"))
+        assertTrue(text.contains("\"appDataFolder\""))
+        assertTrue(text.contains("buku-kas-test.json"))
+        assertTrue(text.contains("""{"schemaVersion":1}"""))
+        assertTrue(text.contains("--bnd123--"))
+    }
+
+    @Test
+    fun backupOverdueUsesNewestLocalOrCloudSync() {
+        val now = 1_800_000_000_000L
+        assertFalse(ShopProfile(lastBackupEpochMs = 0L, lastCloudSyncEpochMs = now - 3_600_000L).isBackupOverdue(now))
+        assertTrue(ShopProfile(lastBackupEpochMs = 0L, lastCloudSyncEpochMs = now - 8L * 86_400_000L).isBackupOverdue(now))
+    }
+}

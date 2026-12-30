@@ -1,24 +1,31 @@
 # Buku Kas
 
-Aplikasi Android offline-first untuk pencatatan pemasukan, pengeluaran, preset layanan bebas edit & hapus, rekap laporan, riwayat referensi/plat, nota (WhatsApp / printer thermal Bluetooth ESC/POS 58mm & 80mm), dan backup cloud (Google Drive, OneDrive, Telegram, dll lewat Share Sheet + SAF) untuk berbagai usaha kecil (UMKM).
+Aplikasi Android offline-first untuk pencatatan pemasukan, pengeluaran, preset layanan bebas edit & hapus, rekap laporan, riwayat referensi/plat, nota (WhatsApp / printer thermal Bluetooth ESC/POS 58mm & 80mm), dan **sync otomatis Google Drive (`appDataFolder`)** untuk berbagai usaha kecil (UMKM).
 
 - **Package ID:** `id.kas.buku` (debug: `id.kas.buku.debug`)
-- **Stack:** Kotlin, Jetpack Compose (Material 3), Room `2.8.5` + KSP `2.3.16`, Kotlinx Serialization
+- **Stack:** Kotlin, Jetpack Compose (`HorizontalPager` + Material 3), Room `2.8.5` + KSP `2.3.16`, Kotlinx Serialization, WorkManager `2.12.0`, Google Identity `AuthorizationClient` (`play-services-auth:22.0.0`) + REST `HttpURLConnection` murni (tanpa SDK Drive besar).
 - **Min/Target/Compile SDK:** `26` / `35` / `37`
 
-## Fitur utama v1.1.0
+## Setup Sync Otomatis Google Drive (OAuth)
 
-- **Multi-usaha:** kategori preset bebas (plus template opsional: Umum, Cuci Kendaraan, Laundry, Bengkel, Barbershop, Kedai) dan kolom referensi fleksibel (plat nomor, nomor nota, nomor meja).
-- **Preset fleksibel:** tambah, ubah, nonaktifkan sementara (`Switch`), atau hapus permanen (aman untuk histori transaksi karena `serviceId` dibersihkan atomik sambil menyimpan snapshot nama).
-- **Backup & Cloud (tanpa OAuth/internet):** simpan lokal via SAF (`JSON` / `CSV`) atau kirim langsung ke Google Drive, OneDrive, Dropbox, Telegram, WhatsApp via `FileProvider` Share Sheet. Dilengkapi indikator waktu backup terakhir. Kompatibel dengan backup JSON v1.0 dari aplikasi sebelumnya.
-- **Kasir cepat:** panel simpan cepat menempel di bawah saat item/nominal terisi (tanpa perlu scroll panjang).
+1. Buat release keystore permanen di komputer lokal (simpan backup offline, **jangan** commit `.jks` ke git):
+   ```bash
+   keytool -genkeypair -v -keystore release.jks -alias bukukas -keyalg RSA -keysize 2048 -validity 10000
+   keytool -list -v -keystore release.jks -alias bukukas | grep SHA1
+   ```
+2. Isi 4 GitHub Secrets di repo (`Settings → Secrets and variables → Actions`):
+   - `ANDROID_KEYSTORE_BASE64` (`base64 -w0 release.jks`)
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `KEY_ALIAS` (`bukukas`)
+   - `KEY_PASSWORD`
+3. Di [Google Cloud Console](https://console.cloud.google.com/):
+   - Aktifkan **Google Drive API**.
+   - Konfigurasi **OAuth consent screen** (External, nama `Buku Kas`, support email, scope `https://www.googleapis.com/auth/drive.appdata`).
+   - Buat **OAuth Client ID** bertipe **Android**: package `id.kas.buku` + `SHA-1` dari langkah 1. (Saat nanti di Play Store, tambahkan juga SHA-1 *App signing key* dari Play Console.)
+4. Jalankan workflow manual `build-android.yml` dengan `build_mode = release-signed`.
 
 ## Build & test
 
-Build dijalankan via GitHub Actions workflow manual [`.github/workflows/build-android.yml`](.github/workflows/build-android.yml) (`workflow_dispatch`):
-
 ```bash
-gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
+gradle --no-daemon --console=plain testDebugUnitTest assembleRelease -PallowDebugSigning=true
 ```
-
-Setelah build CI pertama selesai, commit artifact `room-schemas` ke `app/schemas/` agar migrasi Room berikutnya dapat diverifikasi.

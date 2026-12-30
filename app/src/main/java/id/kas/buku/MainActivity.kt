@@ -7,7 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,9 +19,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -39,6 +39,7 @@ import id.kas.buku.ui.viewmodels.CashierViewModel
 import id.kas.buku.ui.viewmodels.HistoryViewModel
 import id.kas.buku.ui.viewmodels.ReportViewModel
 import id.kas.buku.ui.viewmodels.SettingsViewModel
+import kotlinx.coroutines.launch
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     CASHIER("Kasir", AppIcons.Cashier),
@@ -51,13 +52,13 @@ private class AppViewModelFactory(private val app: BukuKasApp) : ViewModelProvid
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
         modelClass.isAssignableFrom(CashierViewModel::class.java) ->
-            CashierViewModel(app.database.serviceDao(), app.database.transactionDao()) as T
+            CashierViewModel(app.database.serviceDao(), app.database.transactionDao(), app::markCloudDirty) as T
         modelClass.isAssignableFrom(HistoryViewModel::class.java) ->
-            HistoryViewModel(app.database.transactionDao()) as T
+            HistoryViewModel(app.database.transactionDao(), app::markCloudDirty) as T
         modelClass.isAssignableFrom(ReportViewModel::class.java) ->
             ReportViewModel(app.database.transactionDao()) as T
         modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-            SettingsViewModel(app.database, app.shopPrefs, app.backupStorage) as T
+            SettingsViewModel(app.database, app.shopPrefs, app.backupStorage, app::markCloudDirty) as T
         else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
     }
 }
@@ -82,7 +83,9 @@ private fun BukuKasRoot(
     app: BukuKasApp,
     factory: ViewModelProvider.Factory,
 ) {
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.CASHIER) }
+    val tabs = AppTab.entries
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
+    val scope = rememberCoroutineScope()
     val profile by app.shopPrefs.profile.collectAsStateWithLifecycle()
 
     val cashierVm: CashierViewModel = viewModel(factory = factory)
@@ -101,11 +104,15 @@ private fun BukuKasRoot(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
                 ) {
-                    AppTab.entries.forEach { tab ->
-                        val selected = tab == currentTab
+                    tabs.forEachIndexed { index, tab ->
+                        val selected = pagerState.currentPage == index
                         NavigationBarItem(
                             selected = selected,
-                            onClick = { currentTab = tab },
+                            onClick = {
+                                if (pagerState.currentPage != index) {
+                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                }
+                            },
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
@@ -131,27 +138,22 @@ private fun BukuKasRoot(
             }
         },
     ) { innerPadding ->
-        val contentModifier = Modifier.padding(innerPadding)
-        stateHolder.SaveableStateProvider(currentTab.name) {
-            when (currentTab) {
-                AppTab.CASHIER -> CashierScreen(
-                    viewModel = cashierVm,
-                    shopProfile = profile,
-                    modifier = contentModifier,
-                )
-                AppTab.HISTORY -> HistoryScreen(
-                    viewModel = historyVm,
-                    shopProfile = profile,
-                    modifier = contentModifier,
-                )
-                AppTab.REPORT -> ReportScreen(
-                    viewModel = reportVm,
-                    modifier = contentModifier,
-                )
-                AppTab.SETTINGS -> SettingsScreen(
-                    viewModel = settingsVm,
-                    modifier = contentModifier,
-                )
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 0,
+            key = { tabs[it].name },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) { page ->
+            val tab = tabs[page]
+            stateHolder.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    AppTab.CASHIER -> CashierScreen(viewModel = cashierVm, shopProfile = profile)
+                    AppTab.HISTORY -> HistoryScreen(viewModel = historyVm, shopProfile = profile)
+                    AppTab.REPORT -> ReportScreen(viewModel = reportVm)
+                    AppTab.SETTINGS -> SettingsScreen(viewModel = settingsVm)
+                }
             }
         }
     }

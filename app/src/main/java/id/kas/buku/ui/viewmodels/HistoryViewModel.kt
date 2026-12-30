@@ -32,6 +32,7 @@ data class HistoryFilter(
 @OptIn(ExperimentalCoroutinesApi::class)
 class HistoryViewModel(
     private val transactionDao: TransactionDao,
+    private val onDataChanged: () -> Unit = {},
 ) : ViewModel() {
     private val _filter = MutableStateFlow(HistoryFilter())
     val filter: StateFlow<HistoryFilter> = _filter.asStateFlow()
@@ -97,11 +98,17 @@ class HistoryViewModel(
             plateNumber = if (original.type == TransactionType.INCOME) Formatters.normalizeReference(referenceRaw) else null,
             note = note.trim(),
         )
-        viewModelScope.launch { transactionDao.update(updated) }
+        viewModelScope.launch {
+            transactionDao.update(updated)
+            onDataChanged()
+        }
         return null
     }
 
     fun deleteTransaction(id: Long) {
-        viewModelScope.launch { transactionDao.deleteById(id) }
+        viewModelScope.launch {
+            transactionDao.deleteById(id)
+            onDataChanged()
+        }
     }
 }

@@ -24,3 +24,9 @@
     <init>();
 }
 -keep class id.kas.buku.data.AppDatabase_Impl { *; }
+
+# Keep Drive backup models and WorkManager worker instantiated reflectively.
+-keep class id.kas.buku.cloud.** { *; }
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

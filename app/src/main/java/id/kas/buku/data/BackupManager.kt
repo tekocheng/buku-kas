@@ -58,7 +58,9 @@ data class RestoreResult(
 )
 
 data class BackupPreview(
-    val uri: Uri,
+    val uri: Uri?,
+    val rawJson: String?,
+    val label: String,
     val serviceCount: Int,
     val transactionCount: Int,
 )
@@ -234,16 +236,32 @@ class BackupStorage(
     }
 
     suspend fun inspectBackup(uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
-        val payload = BackupCodec.decodeAndValidate(readUtf8(uri))
-        BackupPreview(
+        val raw = readUtf8(uri)
+        inspectJsonString(raw = raw, label = "File lokal", uri = uri)
+    }
+
+    fun inspectJsonString(raw: String, label: String, uri: Uri? = null): BackupPreview {
+        val payload = BackupCodec.decodeAndValidate(raw)
+        return BackupPreview(
             uri = uri,
+            rawJson = if (uri == null) raw else null,
+            label = label,
             serviceCount = payload.services.size,
             transactionCount = payload.transactions.size,
         )
     }
 
+    suspend fun importPreview(preview: BackupPreview, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
+        val raw = preview.rawJson ?: preview.uri?.let(::readUtf8)
+            ?: throw IllegalStateException("Sumber backup tidak ditemukan.")
+        importJsonString(raw, mode)
+    }
+
     suspend fun importJson(uri: Uri, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
-        val raw = readUtf8(uri)
+        importJsonString(readUtf8(uri), mode)
+    }
+
+    suspend fun importJsonString(raw: String, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
         val payload = BackupCodec.decodeAndValidate(raw)
 
         database.withTransaction {

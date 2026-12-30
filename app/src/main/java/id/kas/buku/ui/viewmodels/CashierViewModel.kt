@@ -41,6 +41,7 @@ data class CashierUiState(
 class CashierViewModel(
     serviceDao: ServiceDao,
     private val transactionDao: TransactionDao,
+    private val onDataChanged: () -> Unit = {},
 ) : ViewModel() {
     val activeServices: StateFlow<List<ServiceEntity>> = serviceDao.observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -160,6 +161,7 @@ class CashierViewModel(
 
         viewModelScope.launch {
             val insertedId = transactionDao.insert(entity)
+            onDataChanged()
             _ui.update {
                 it.copy(
                     selectedService = null,
@@ -199,6 +201,7 @@ class CashierViewModel(
         )
         viewModelScope.launch {
             transactionDao.insert(entity)
+            onDataChanged()
             _ui.update {
                 it.copy(
                     feedbackMessage = "Pengeluaran ${Formatters.rupiah(amount)} tersimpan.",
