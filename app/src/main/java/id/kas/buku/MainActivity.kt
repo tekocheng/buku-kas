@@ -4,8 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -134,32 +132,26 @@ private fun BukuKasRoot(
         },
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
-        Crossfade(
-            targetState = currentTab,
-            animationSpec = tween(durationMillis = 120),
-            label = "tabCrossfade",
-        ) { tab ->
-            stateHolder.SaveableStateProvider(tab.name) {
-                when (tab) {
-                    AppTab.CASHIER -> CashierScreen(
-                        viewModel = cashierVm,
-                        shopProfile = profile,
-                        modifier = contentModifier,
-                    )
-                    AppTab.HISTORY -> HistoryScreen(
-                        viewModel = historyVm,
-                        shopProfile = profile,
-                        modifier = contentModifier,
-                    )
-                    AppTab.REPORT -> ReportScreen(
-                        viewModel = reportVm,
-                        modifier = contentModifier,
-                    )
-                    AppTab.SETTINGS -> SettingsScreen(
-                        viewModel = settingsVm,
-                        modifier = contentModifier,
-                    )
-                }
+        stateHolder.SaveableStateProvider(currentTab.name) {
+            when (currentTab) {
+                AppTab.CASHIER -> CashierScreen(
+                    viewModel = cashierVm,
+                    shopProfile = profile,
+                    modifier = contentModifier,
+                )
+                AppTab.HISTORY -> HistoryScreen(
+                    viewModel = historyVm,
+                    shopProfile = profile,
+                    modifier = contentModifier,
+                )
+                AppTab.REPORT -> ReportScreen(
+                    viewModel = reportVm,
+                    modifier = contentModifier,
+                )
+                AppTab.SETTINGS -> SettingsScreen(
+                    viewModel = settingsVm,
+                    modifier = contentModifier,
+                )
             }
         }
     }

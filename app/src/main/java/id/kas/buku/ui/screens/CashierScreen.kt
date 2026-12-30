@@ -1,6 +1,5 @@
 package id.kas.buku.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -437,7 +436,7 @@ fun CashierScreen(
                         )
                     }
 
-                    AnimatedVisibility(visible = expandCustomer) {
+                    if (expandCustomer) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = ui.customerName,
@@ -496,7 +495,7 @@ fun CashierScreen(
             }
         }
 
-        AnimatedVisibility(visible = showQuickBar) {
+        if (showQuickBar) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 0.dp,
