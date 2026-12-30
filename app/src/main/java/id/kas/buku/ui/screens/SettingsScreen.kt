@@ -679,30 +679,68 @@ fun SettingsScreen(
     }
 
     if (showTemplatePicker) {
+        var templateQuery by remember { mutableStateOf("") }
+        val filteredTemplates = remember(templateQuery) {
+            val q = templateQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                BusinessTemplates.ALL
+            } else {
+                BusinessTemplates.ALL.filter { tpl ->
+                    tpl.label.lowercase().contains(q) || tpl.items.any { it.name.lowercase().contains(q) }
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { showTemplatePicker = false },
-            title = { Text("Pilih template usaha") },
+            title = { Text("Pilih template usaha (${BusinessTemplates.ALL.size})") },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    BusinessTemplates.ALL.forEachIndexed { idx, tpl ->
-                        if (idx > 0) HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    pendingTemplate = tpl
-                                    showTemplatePicker = false
-                                }
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(tpl.label, style = MaterialTheme.typography.bodyLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = templateQuery,
+                        onValueChange = { templateQuery = it },
+                        placeholder = { Text("Cari ATK, warteg, sepatu, ...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        if (filteredTemplates.isEmpty()) {
                             Text(
-                                text = "${tpl.items.size} item",
+                                text = "Template tidak ditemukan.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.ledgerColors.mutedText,
+                                modifier = Modifier.padding(vertical = 12.dp),
                             )
+                        } else {
+                            filteredTemplates.forEachIndexed { idx, tpl ->
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            pendingTemplate = tpl
+                                            showTemplatePicker = false
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = tpl.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${tpl.items.size} item",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.ledgerColors.mutedText,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
