@@ -11,6 +11,10 @@ on:
           - release-signed
           - debug
         default: minified-preview
+      version_name:
+        description: "Optional stable versionName override (e.g. 1.0.0); blank uses 1.0.0-ci.<n>.<sha>"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -68,6 +72,7 @@ jobs:
 
       - name: Run unit tests & build APK
         env:
+          APP_VERSION_NAME: ${{ inputs.version_name || '' }}
           KEYSTORE_FILE: ${{ steps.sign.outputs.keystore_file }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
