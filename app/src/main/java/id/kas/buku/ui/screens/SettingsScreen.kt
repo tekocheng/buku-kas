@@ -150,7 +150,7 @@ fun SettingsScreen(
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             "v${info.versionName}"
-        }.getOrDefault("v1.1.1")
+        }.getOrDefault("v1.0.0")
     }
 
     val btPermLauncher = rememberLauncherForActivityResult(

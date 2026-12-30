@@ -24,6 +24,11 @@ Aplikasi Android offline-first untuk pencatatan pemasukan, pengeluaran, preset l
    - Buat **OAuth Client ID** bertipe **Android**: package `id.kas.buku` + `SHA-1` dari langkah 1. (Saat nanti di Play Store, tambahkan juga SHA-1 *App signing key* dari Play Console.)
 4. Jalankan workflow manual `build-android.yml` dengan `build_mode = release-signed`.
 
+## Versi
+
+- Basis stabil: `1.0.0` (bisa dioverride via env `APP_VERSION_NAME` & `APP_VERSION_CODE`).
+- Build CI/commit otomatis: `1.0.0-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>` (`fetch-depth: 0` di workflow CI).
+
 ## Build & test
 
 ```bash

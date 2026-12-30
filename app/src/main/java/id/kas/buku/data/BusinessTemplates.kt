@@ -85,6 +85,44 @@ object BusinessTemplates {
                 TemplateItem("Snack Ringan", "Camilan", 12_000),
             ),
         ),
+        BusinessTemplate(
+            id = "atk",
+            label = "Toko ATK & Fotokopi",
+            items = listOf(
+                TemplateItem("Fotokopi HVS", "Cetak", 500),
+                TemplateItem("Print Hitam Putih", "Cetak", 1_000),
+                TemplateItem("Print Warna", "Cetak", 2_500),
+                TemplateItem("Jilid Spiral", "Jasa", 10_000),
+                TemplateItem("Laminating A4", "Jasa", 5_000),
+                TemplateItem("Pulpen Standar", "ATK", 4_000),
+                TemplateItem("Buku Tulis", "ATK", 6_000),
+                TemplateItem("Materai 10.000", "ATK", 12_000),
+            ),
+        ),
+        BusinessTemplate(
+            id = "warung",
+            label = "Warung / Sembako",
+            items = listOf(
+                TemplateItem("Beras 1 Kg", "Pokok", 16_000),
+                TemplateItem("Minyak Goreng 1 L", "Pokok", 18_000),
+                TemplateItem("Gula Pasir 1 Kg", "Pokok", 18_000),
+                TemplateItem("Mie Instan", "Makanan", 4_000),
+                TemplateItem("Air Galon Isi Ulang", "Minuman", 7_000),
+                TemplateItem("Gas LPG 3 Kg", "Pokok", 22_000),
+            ),
+        ),
+        BusinessTemplate(
+            id = "konter",
+            label = "Konter / Aksesoris HP",
+            items = listOf(
+                TemplateItem("Pulsa 10.000", "Pulsa", 12_000),
+                TemplateItem("Pulsa 25.000", "Pulsa", 27_000),
+                TemplateItem("Paket Data", "Pulsa", 35_000),
+                TemplateItem("Tempered Glass", "Aksesoris", 25_000),
+                TemplateItem("Kabel Charger", "Aksesoris", 30_000),
+                TemplateItem("Servis Ringan HP", "Servis", 50_000),
+            ),
+        ),
     )
 
     fun toEntities(template: BusinessTemplate): List<ServiceEntity> =

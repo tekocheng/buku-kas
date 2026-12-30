@@ -5,6 +5,38 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val gitCommitCount = runCatching {
+    val exec = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-list", "--count", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asBytes.get().toString(Charsets.UTF_8).trim().toIntOrNull()
+    } else {
+        null
+    }
+}.getOrNull() ?: 1
+
+val gitShortSha = runCatching {
+    val exec = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-parse", "--short", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asBytes.get().toString(Charsets.UTF_8).trim()
+            .takeIf { it.matches(Regex("[0-9a-fA-F]{4,40}")) }
+    } else {
+        null
+    }
+}.getOrNull()
+
+val baseVersion = "1.0.0"
+val resolvedVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: gitCommitCount
+val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    ?: if (gitShortSha != null) "$baseVersion-ci.$gitCommitCount.$gitShortSha" else baseVersion
+
 android {
     namespace = "id.kas.buku"
     compileSdk = 37
@@ -13,8 +45,8 @@ android {
         applicationId = "id.kas.buku"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
