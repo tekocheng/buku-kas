@@ -2,6 +2,7 @@ package id.kas.buku
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
@@ -93,6 +94,10 @@ private fun BukuKasRoot(
     val reportVm: ReportViewModel = viewModel(factory = factory)
     val settingsVm: SettingsViewModel = viewModel(factory = factory)
     val stateHolder = rememberSaveableStateHolder()
+
+    BackHandler(enabled = pagerState.currentPage != 0) {
+        scope.launch { pagerState.animateScrollToPage(0) }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
