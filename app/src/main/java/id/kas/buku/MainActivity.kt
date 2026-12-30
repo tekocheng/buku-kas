@@ -1,6 +1,8 @@
 package id.kas.buku
 
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -20,10 +22,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -73,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             BukuKasTheme {
-                BukuKasRoot(app = app, factory = factory)
+                BukuKasRoot(app = app, factory = factory, onExit = ::finish)
             }
         }
     }
@@ -83,11 +89,14 @@ class MainActivity : ComponentActivity() {
 private fun BukuKasRoot(
     app: BukuKasApp,
     factory: ViewModelProvider.Factory,
+    onExit: () -> Unit,
 ) {
+    val context = LocalContext.current
     val tabs = AppTab.entries
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
     val profile by app.shopPrefs.profile.collectAsStateWithLifecycle()
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
     val cashierVm: CashierViewModel = viewModel(factory = factory)
     val historyVm: HistoryViewModel = viewModel(factory = factory)
@@ -95,8 +104,19 @@ private fun BukuKasRoot(
     val settingsVm: SettingsViewModel = viewModel(factory = factory)
     val stateHolder = rememberSaveableStateHolder()
 
-    BackHandler(enabled = pagerState.currentPage != 0) {
-        scope.launch { pagerState.animateScrollToPage(0) }
+    BackHandler {
+        if (pagerState.currentPage != 0) {
+            lastBackPressMs = 0L
+            scope.launch { pagerState.animateScrollToPage(0) }
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBackPressMs < 2_000L) {
+                onExit()
+            } else {
+                lastBackPressMs = now
+                Toast.makeText(context, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     Scaffold(
