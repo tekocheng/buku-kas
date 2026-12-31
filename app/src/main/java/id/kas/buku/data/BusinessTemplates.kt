@@ -255,6 +255,14 @@ object BusinessTemplates {
         ),
     )
 
+    fun filter(query: String): List<BusinessTemplate> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return ALL
+        return ALL.filter { tpl ->
+            tpl.label.lowercase().contains(q) || tpl.items.any { it.name.lowercase().contains(q) }
+        }
+    }
+
     fun toEntities(template: BusinessTemplate): List<ServiceEntity> =
         template.items.mapIndexed { idx, item ->
             ServiceEntity(

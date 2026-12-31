@@ -23,7 +23,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,7 +66,15 @@ fun SetupWizardScreen(
     initialAddress: String = "",
     initialPhone: String = "",
     initialPaperWidthMm: Int = 58,
-    onFinish: (shopName: String, address: String, phone: String, template: BusinessTemplate?, paperWidthMm: Int) -> Unit,
+    isReopening: Boolean = false,
+    onFinish: (
+        shopName: String,
+        address: String,
+        phone: String,
+        template: BusinessTemplate?,
+        paperWidthMm: Int,
+        replacePresets: Boolean,
+    ) -> Unit,
     onSkip: () -> Unit,
     isSaving: Boolean = false,
     errorMessage: String? = null,
@@ -74,22 +84,29 @@ fun SetupWizardScreen(
     var shopName by rememberSaveable { mutableStateOf(if (initialShopName == "Buku Kas") "" else initialShopName) }
     var address by rememberSaveable { mutableStateOf(initialAddress) }
     var phone by rememberSaveable { mutableStateOf(initialPhone) }
-    var selectedTemplateId by rememberSaveable { mutableStateOf<String?>(BusinessTemplates.DEFAULT_UMUM.id) }
+    var selectedTemplateId by rememberSaveable(isReopening) {
+        mutableStateOf<String?>(if (isReopening) null else BusinessTemplates.DEFAULT_UMUM.id)
+    }
     var templateQuery by rememberSaveable { mutableStateOf("") }
     var paperWidthMm by rememberSaveable { mutableIntStateOf(if (initialPaperWidthMm >= 80) 80 else 58) }
+    var confirmReplacePresets by rememberSaveable { mutableStateOf(false) }
 
     val selectedTemplate = remember(selectedTemplateId) {
         selectedTemplateId?.let { id -> BusinessTemplates.ALL.firstOrNull { it.id == id } }
     }
-    val filteredTemplates = remember(templateQuery) {
-        val q = templateQuery.trim().lowercase()
-        if (q.isEmpty()) {
-            BusinessTemplates.ALL
-        } else {
-            BusinessTemplates.ALL.filter { tpl ->
-                tpl.label.lowercase().contains(q) || tpl.items.any { it.name.lowercase().contains(q) }
-            }
-        }
+    val willReplacePresets = selectedTemplate != null &&
+        (isReopening || selectedTemplate.id != BusinessTemplates.DEFAULT_UMUM.id)
+    val filteredTemplates = remember(templateQuery) { BusinessTemplates.filter(templateQuery) }
+
+    fun submitWizard() {
+        onFinish(
+            shopName.trim().ifEmpty { "Buku Kas" },
+            address.trim(),
+            phone.trim(),
+            selectedTemplate,
+            paperWidthMm,
+            willReplacePresets,
+        )
     }
 
     BackHandler(enabled = step > 0 && !isSaving) {
@@ -126,14 +143,10 @@ fun SetupWizardScreen(
                         onClick = {
                             if (step < TOTAL_STEPS - 1) {
                                 step += 1
+                            } else if (isReopening && willReplacePresets) {
+                                confirmReplacePresets = true
                             } else {
-                                onFinish(
-                                    shopName.trim().ifEmpty { "Buku Kas" },
-                                    address.trim(),
-                                    phone.trim(),
-                                    selectedTemplate,
-                                    paperWidthMm,
-                                )
+                                submitWizard()
                             }
                         },
                         enabled = !isSaving,
@@ -299,10 +312,62 @@ fun SetupWizardScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (isReopening && templateQuery.isBlank()) {
+                            item(key = "__keep_existing__") {
+                                val isSelected = selectedTemplateId == null
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.ledgerColors.hairline,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .selectable(
+                                            selected = isSelected,
+                                            role = Role.RadioButton,
+                                            onClick = { selectedTemplateId = null },
+                                        ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Pertahankan preset saat ini",
+                                                style = MaterialTheme.typography.bodyLarge.copy(
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = "Tidak menghapus atau mengganti daftar preset yang sudah ada.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.ledgerColors.mutedText,
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (filteredTemplates.isEmpty()) {
                             item {
                                 Text(
-                                    text = "Template tidak ditemukan. Kosongkan pencarian atau lanjut dengan template bawaan.",
+                                    text = "Template tidak ditemukan. Kosongkan pencarian atau lanjut tanpa mengganti preset.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.ledgerColors.mutedText,
                                     modifier = Modifier.padding(vertical = 12.dp),
@@ -404,7 +469,11 @@ fun SetupWizardScreen(
                     LedgerCard {
                         SummaryRow("Nama usaha", shopName.trim().ifEmpty { "Buku Kas" })
                         HorizontalDivider(color = MaterialTheme.ledgerColors.hairline, modifier = Modifier.padding(vertical = 8.dp))
-                        SummaryRow("Template preset", selectedTemplate?.let { "${it.label} (${it.items.size} item)" } ?: "Umum / Jasa")
+                        SummaryRow(
+                            "Template preset",
+                            selectedTemplate?.let { "${it.label} (${it.items.size} item)" }
+                                ?: if (isReopening) "Pertahankan preset saat ini" else "Umum / Jasa",
+                        )
                         HorizontalDivider(color = MaterialTheme.ledgerColors.hairline, modifier = Modifier.padding(vertical = 8.dp))
                         SummaryRow("Lebar nota", "${paperWidthMm}mm")
                     }
@@ -416,6 +485,33 @@ fun SetupWizardScreen(
                 }
             }
         }
+    }
+
+    if (confirmReplacePresets && selectedTemplate != null) {
+        AlertDialog(
+            onDismissRequest = { confirmReplacePresets = false },
+            title = { Text("Ganti seluruh preset?") },
+            text = {
+                Text(
+                    "Semua preset saat ini akan dihapus dan diganti dengan template ${selectedTemplate.label} (${selectedTemplate.items.size} item). Riwayat transaksi lama tetap aman.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmReplacePresets = false
+                        submitWizard()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Ya, ganti")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplacePresets = false }) { Text("Batal") }
+            },
+        )
     }
 }
 

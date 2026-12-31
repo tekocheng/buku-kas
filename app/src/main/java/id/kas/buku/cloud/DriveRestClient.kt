@@ -9,6 +9,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 
 @Serializable
@@ -44,16 +46,22 @@ object DriveBackupPlanner {
             throw IOException("Respon daftar backup Google Drive tidak valid.")
         }
 
-    fun parseFileList(rawJson: String): List<DriveFileEntry> = parseFileListPage(rawJson).files
-
-    // Keep the newest snapshot per calendar day (up to keepCount distinct days) so rapid edits don't evict prior days.
-    fun selectBackupsToDelete(files: List<DriveFileEntry>, keepCount: Int = 7): List<DriveFileEntry> {
+    // Keep the newest snapshot per local calendar day (up to keepCount distinct days) so rapid edits don't evict prior days.
+    fun selectBackupsToDelete(
+        files: List<DriveFileEntry>,
+        keepCount: Int = 7,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): List<DriveFileEntry> {
         val safeKeep = keepCount.coerceAtLeast(1)
         val sortedNewestFirst = files.sortedByDescending { it.createdTime }
         val keptDays = HashSet<String>()
         val toDelete = mutableListOf<DriveFileEntry>()
         for (entry in sortedNewestFirst) {
-            val dayKey = entry.createdTime.take(10).takeIf { isoDatePrefix.matches(it) } ?: entry.id
+            val dayKey = runCatching {
+                Instant.parse(entry.createdTime).atZone(zoneId).toLocalDate().toString()
+            }.getOrElse {
+                entry.createdTime.take(10).takeIf { isoDatePrefix.matches(it) } ?: entry.id
+            }
             if (dayKey !in keptDays && keptDays.size < safeKeep) {
                 keptDays.add(dayKey)
             } else {
@@ -113,7 +121,7 @@ object DriveRestClient {
         accessToken: String,
         fileName: String,
         jsonContent: String,
-    ): Int {
+    ): Int? {
         val boundary = "buku_kas_${UUID.randomUUID().toString().replace("-", "")}"
         val bodyBytes = DriveBackupPlanner.buildMultipartBody(fileName, jsonContent, boundary)
         val url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name"
@@ -124,7 +132,7 @@ object DriveRestClient {
             contentType = "multipart/related; boundary=$boundary",
             bodyBytes = bodyBytes,
         )
-        val existing = runCatching { listBackups(accessToken) }.getOrDefault(emptyList())
+        val existing = runCatching { listBackups(accessToken) }.getOrNull() ?: return null
         val stale = DriveBackupPlanner.selectBackupsToDelete(existing, MAX_SNAPSHOTS)
         var deletedCount = 0
         for (entry in stale) {

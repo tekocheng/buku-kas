@@ -161,25 +161,12 @@ object UpdatePlanner {
             versionName = release.tag_name.removePrefix("v"),
             releaseUrl = releaseUrl,
             notes = release.body.trim().take(1_200),
-            apkName = apkAsset?.name?.let(::sanitizeApkFileName),
+            apkName = apkAsset?.name,
             apkDownloadUrl = apkAsset?.browser_download_url,
             apkSizeBytes = apkAsset?.size ?: 0L,
             expectedSha256 = parseSha256Digest(apkAsset?.digest),
             sha256SumsUrl = sumsAsset?.browser_download_url,
         )
-    }
-
-    fun sha256Hex(file: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(16 * 1024)
-        file.inputStream().use { input ->
-            while (true) {
-                val read = input.read(buf)
-                if (read == -1) break
-                md.update(buf, 0, read)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -355,7 +342,12 @@ object AppUpdater {
                 setRequestProperty("Accept", accept)
                 setRequestProperty("User-Agent", "BukuKas-Android")
             }
-            val code = conn.responseCode
+            val code = try {
+                conn.responseCode
+            } catch (e: Exception) {
+                conn.disconnect()
+                throw e
+            }
             if (code in setOf(301, 302, 303, 307, 308)) {
                 val location = conn.getHeaderField("Location").orEmpty()
                 conn.disconnect()

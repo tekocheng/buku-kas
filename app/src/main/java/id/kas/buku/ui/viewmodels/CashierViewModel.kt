@@ -104,7 +104,7 @@ class CashierViewModel(
     }
 
     fun updateAmount(raw: String) {
-        _ui.update { it.copy(customAmountText = raw.filter(Char::isDigit).take(12), feedbackMessage = null) }
+        _ui.update { it.copy(customAmountText = Formatters.sanitizeRupiahInput(raw), feedbackMessage = null) }
     }
 
     fun updateLabel(raw: String) {
@@ -156,12 +156,15 @@ class CashierViewModel(
             _ui.update { it.copy(feedbackMessage = "Pilih preset atau isi nama item.", isError = true) }
             return
         }
+        val validServiceId = state.selectedService?.id?.takeIf { id ->
+            activeServices.value.any { it.id == id }
+        }
 
         val entity = TransactionEntity(
             type = TransactionType.INCOME,
             amountRupiah = amount,
             paymentMethod = state.paymentMethod,
-            serviceId = state.selectedService?.id,
+            serviceId = validServiceId,
             serviceNameSnapshot = itemName.take(120),
             plateNumber = Formatters.normalizeReference(state.referenceInput)?.take(60),
             customerName = state.customerName.trim().take(120).takeIf { it.isNotEmpty() },

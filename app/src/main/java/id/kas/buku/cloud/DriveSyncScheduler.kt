@@ -21,13 +21,11 @@ import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import id.kas.buku.BukuKasApp
 import id.kas.buku.data.BackupCodec
+import id.kas.buku.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -131,8 +129,6 @@ class DriveBackupWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-    private val fileStampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
-
     override suspend fun doWork(): Result {
         val app = applicationContext as? BukuKasApp ?: return Result.failure()
         val prefs = app.shopPrefs
@@ -164,7 +160,7 @@ class DriveBackupWorker(
             val services = app.database.serviceDao().getAll()
             val transactions = app.database.transactionDao().getAllOrdered()
             val json = BackupCodec.encodeJson(services, transactions, shopProfile = currentProfile)
-            val fileName = "buku-kas-${LocalDateTime.now().format(fileStampFormatter)}.json"
+            val fileName = "buku-kas-${Formatters.formatFileStamp()}.json"
             DriveRestClient.uploadSnapshotAndRotate(token, fileName, json)
             prefs.update {
                 it.copy(

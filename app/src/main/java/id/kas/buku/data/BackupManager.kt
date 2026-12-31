@@ -15,10 +15,7 @@ import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 const val BACKUP_SCHEMA_VERSION = 1
 const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
@@ -272,8 +269,6 @@ class BackupStorage(
     private val database: AppDatabase,
     private val shopPrefs: ShopPrefs? = null,
 ) {
-    private val stampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
-
     suspend fun exportJson(uri: Uri): Int = withContext(Dispatchers.IO) {
         val services = database.serviceDao().getAll()
         val transactions = database.transactionDao().getAllOrdered()
@@ -304,8 +299,7 @@ class BackupStorage(
             }
         }
         val prefix = if (format == ExportFormat.JSON) "buku-kas" else "laporan-kas"
-        val stamp = LocalDateTime.now().format(stampFormatter)
-        val file = File(exportDir, "$prefix-$stamp.${format.extension}")
+        val file = File(exportDir, "$prefix-${Formatters.formatFileStamp()}.${format.extension}")
         file.writeText(content, Charsets.UTF_8)
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -345,10 +339,6 @@ class BackupStorage(
         val raw = preview.rawJson ?: preview.uri?.let(::readUtf8)
             ?: throw IllegalStateException("Sumber backup tidak ditemukan.")
         importJsonString(raw, mode)
-    }
-
-    suspend fun importJson(uri: Uri, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
-        importJsonString(readUtf8(uri), mode)
     }
 
     suspend fun importJsonString(raw: String, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {

@@ -69,22 +69,13 @@ fun ReceiptDialog(
         printing = true
         feedback = null
         isError = false
-        val app = context.applicationContext as? BukuKasApp
+        val app = context.applicationContext as BukuKasApp
         scope.launch {
-            val result = if (app != null) {
-                app.printReceipt(
-                    printerAddress = profile.printerAddress,
-                    receiptText = receiptText,
-                    cutPaper = profile.autoCutPaper,
-                )
-            } else {
-                BluetoothThermalPrinter.printText(
-                    context = context,
-                    printerAddress = profile.printerAddress,
-                    receiptText = receiptText,
-                    cutPaper = profile.autoCutPaper,
-                )
-            }
+            val result = app.printReceipt(
+                printerAddress = profile.printerAddress,
+                receiptText = receiptText,
+                cutPaper = profile.autoCutPaper,
+            )
             printing = false
             result.onSuccess {
                 feedback = "Nota dikirim ke printer."

@@ -80,7 +80,8 @@ object ReportAggregator {
         var incomeCount = 0
         var expenseCount = 0
 
-        val byMethod = PaymentMethod.entries.associateWith { mutableListOf<Long>() }
+        val methodTotals = LongArray(PaymentMethod.entries.size)
+        val methodCounts = IntArray(PaymentMethod.entries.size)
         val byService = mutableMapOf<String, Pair<Int, Long>>()
         val byDate = mutableMapOf<LocalDate, Pair<Long, Long>>()
         val byRef = mutableMapOf<String, ReferenceSummary>()
@@ -92,7 +93,8 @@ object ReportAggregator {
                 income += tx.amountRupiah
                 incomeCount++
                 if (tx.paymentMethod == PaymentMethod.TUNAI) cashIncome += tx.amountRupiah
-                byMethod[tx.paymentMethod]?.add(tx.amountRupiah)
+                methodTotals[tx.paymentMethod.ordinal] += tx.amountRupiah
+                methodCounts[tx.paymentMethod.ordinal]++
                 val prevSvc = byService[tx.serviceNameSnapshot] ?: (0 to 0L)
                 byService[tx.serviceNameSnapshot] = (prevSvc.first + 1) to (prevSvc.second + tx.amountRupiah)
                 byDate[day] = (prevDay.first + tx.amountRupiah) to prevDay.second
@@ -101,10 +103,12 @@ object ReportAggregator {
                 if (ref != null) {
                     val prevRef = byRef[ref]
                     val newer = prevRef == null || tx.createdAtEpochMs >= prevRef.lastVisitEpochMs
+                    val txName = tx.customerName?.takeIf { it.isNotBlank() }
+                    val txPhone = tx.customerPhone?.takeIf { it.isNotBlank() }
                     byRef[ref] = ReferenceSummary(
                         referenceCode = ref,
-                        customerName = if (newer) tx.customerName?.takeIf { it.isNotBlank() } ?: prevRef?.customerName else prevRef?.customerName,
-                        customerPhone = if (newer) tx.customerPhone?.takeIf { it.isNotBlank() } ?: prevRef?.customerPhone else prevRef?.customerPhone,
+                        customerName = if (newer) txName ?: prevRef?.customerName else prevRef?.customerName ?: txName,
+                        customerPhone = if (newer) txPhone ?: prevRef?.customerPhone else prevRef?.customerPhone ?: txPhone,
                         visits = (prevRef?.visits ?: 0) + 1,
                         totalSpentRupiah = (prevRef?.totalSpentRupiah ?: 0L) + tx.amountRupiah,
                         lastVisitEpochMs = maxOf(prevRef?.lastVisitEpochMs ?: 0L, tx.createdAtEpochMs),
@@ -119,12 +123,11 @@ object ReportAggregator {
         }
 
         val paymentTotals = PaymentMethod.entries.map { method ->
-            val values = byMethod[method].orEmpty()
-            val sum = values.sum()
+            val sum = methodTotals[method.ordinal]
             PaymentTotal(
                 method = method,
                 totalRupiah = sum,
-                count = values.size,
+                count = methodCounts[method.ordinal],
                 percentOfIncome = Formatters.percent(sum, income),
             )
         }

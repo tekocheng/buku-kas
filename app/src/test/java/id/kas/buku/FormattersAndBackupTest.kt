@@ -36,10 +36,16 @@ class FormattersAndBackupTest {
         assertEquals(15, Formatters.percent(25_000L, 165_000L))
         assertEquals(85, Formatters.percent(140_000L, 165_000L))
         assertEquals(25_000L, Formatters.parseRupiahDigits("Rp 25.000"))
+        assertEquals(15_000L, Formatters.parseRupiahDigits("Rp 15.000,00"))
+        assertEquals(15_000L, Formatters.parseRupiahDigits("15,000"))
+        assertEquals("15000", Formatters.sanitizeRupiahInput("Rp 15.000,00"))
         assertNull(Formatters.parseRupiahDigits(""))
         assertNull(Formatters.parseRupiahDigits("1234567890123"))
         assertEquals("Rp 500rb", Formatters.compactRupiah(500_000L))
+        assertEquals("Rp 999rb", Formatters.compactRupiah(999_499L))
+        assertEquals("Rp 1jt", Formatters.compactRupiah(999_999L))
         assertEquals("Rp 2jt", Formatters.compactRupiah(2_000_000L))
+        assertEquals("Rp 1M", Formatters.compactRupiah(999_999_999L))
         assertEquals("512 B", Formatters.formatBytes("512"))
         assertEquals("2,0 KB", Formatters.formatBytes("2048"))
         assertEquals("30/12/2026 11:00", Formatters.formatDriveTimestamp("2026-12-30T04:00:00Z", ZoneId.of("Asia/Jakarta")))
@@ -63,6 +69,8 @@ class FormattersAndBackupTest {
     @Test
     fun businessTemplatesAreValidAndUnique() {
         assertTrue(BusinessTemplates.ALL.size >= 5)
+        assertTrue(BusinessTemplates.filter("atk").any { it.id == "atk" })
+        assertEquals(BusinessTemplates.ALL.size, BusinessTemplates.filter("   ").size)
         for (tpl in BusinessTemplates.ALL) {
             assertTrue(tpl.label.isNotBlank())
             assertTrue(tpl.items.isNotEmpty())

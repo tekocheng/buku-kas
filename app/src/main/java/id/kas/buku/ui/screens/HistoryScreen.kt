@@ -596,7 +596,7 @@ private fun EditTransactionDialog(
                 )
                 OutlinedTextField(
                     value = amount,
-                    onValueChange = { amount = it.filter(Char::isDigit).take(12); error = null },
+                    onValueChange = { amount = Formatters.sanitizeRupiahInput(it); error = null },
                     label = { Text("Nominal (Rp)") },
                     prefix = { Text("Rp ") },
                     singleLine = true,

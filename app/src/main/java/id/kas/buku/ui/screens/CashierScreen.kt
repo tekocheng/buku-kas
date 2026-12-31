@@ -340,6 +340,7 @@ fun CashierScreen(
                     OutlinedTextField(
                         value = ui.customLabel,
                         onValueChange = viewModel::updateLabel,
+                        enabled = !ui.isSaving,
                         label = { Text("Item / layanan") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
@@ -350,6 +351,7 @@ fun CashierScreen(
                     OutlinedTextField(
                         value = ui.customAmountText,
                         onValueChange = viewModel::updateAmount,
+                        enabled = !ui.isSaving,
                         label = { Text("Nominal (Rp)") },
                         prefix = { Text("Rp ") },
                         supportingText = {
@@ -383,6 +385,7 @@ fun CashierScreen(
                     OutlinedTextField(
                         value = ui.referenceInput,
                         onValueChange = viewModel::updateReference,
+                        enabled = !ui.isSaving,
                         label = { Text("Kode / plat / meja (opsional)") },
                         placeholder = { Text("B 1234 ABC / Nota 12") },
                         singleLine = true,
@@ -401,7 +404,7 @@ fun CashierScreen(
                                     border = BorderStroke(1.dp, MaterialTheme.ledgerColors.hairline),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
-                                        .clickable { viewModel.updateReference(ref) },
+                                        .clickable(enabled = !ui.isSaving) { viewModel.updateReference(ref) },
                                 ) {
                                     Text(
                                         text = ref,
@@ -447,6 +450,7 @@ fun CashierScreen(
                             OutlinedTextField(
                                 value = ui.customerName,
                                 onValueChange = viewModel::updateCustomerName,
+                                enabled = !ui.isSaving,
                                 label = { Text("Nama pelanggan") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -455,6 +459,7 @@ fun CashierScreen(
                             OutlinedTextField(
                                 value = ui.customerPhone,
                                 onValueChange = viewModel::updateCustomerPhone,
+                                enabled = !ui.isSaving,
                                 label = { Text("No. WhatsApp") },
                                 placeholder = { Text("081234567890") },
                                 singleLine = true,
@@ -465,6 +470,7 @@ fun CashierScreen(
                             OutlinedTextField(
                                 value = ui.note,
                                 onValueChange = viewModel::updateNote,
+                                enabled = !ui.isSaving,
                                 label = { Text("Catatan") },
                                 maxLines = 2,
                                 shape = RoundedCornerShape(10.dp),
@@ -693,7 +699,7 @@ private fun ExpenseDialog(
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = {
-                        amountText = it.filter(Char::isDigit).take(12)
+                        amountText = Formatters.sanitizeRupiahInput(it)
                         error = null
                     },
                     label = { Text("Nominal (Rp)") },

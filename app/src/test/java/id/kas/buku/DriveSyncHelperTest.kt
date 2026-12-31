@@ -8,6 +8,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 class DriveSyncHelperTest {
     @Test
@@ -29,7 +31,7 @@ class DriveSyncHelperTest {
 
     @Test(expected = IOException::class)
     fun parseFileListRejectsMalformedJson() {
-        DriveBackupPlanner.parseFileList("{not valid")
+        DriveBackupPlanner.parseFileListPage("{not valid")
     }
 
     @Test
@@ -38,9 +40,9 @@ class DriveSyncHelperTest {
             val day = i.toString().padStart(2, '0')
             DriveFileEntry(id = "id-$day", name = "buku-kas-2026-12-$day.json", createdTime = "2026-12-${day}T00:00:00Z")
         }
-        val toDelete = DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 7)
+        val toDelete = DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 7, zoneId = ZoneOffset.UTC)
         assertEquals(listOf("id-03", "id-02", "id-01"), toDelete.map { it.id })
-        assertTrue(DriveBackupPlanner.selectBackupsToDelete(files.take(7), keepCount = 7).isEmpty())
+        assertTrue(DriveBackupPlanner.selectBackupsToDelete(files.take(7), keepCount = 7, zoneId = ZoneOffset.UTC).isEmpty())
     }
 
     @Test
@@ -53,11 +55,24 @@ class DriveSyncHelperTest {
             val hh = h.toString().padStart(2, '0')
             DriveFileEntry(id = "today-$hh", name = "buku-kas-2026-12-07-$hh.json", createdTime = "2026-12-07T$hh:00:00Z")
         }
-        val toDelete = DriveBackupPlanner.selectBackupsToDelete(olderDays + sameDayEdits, keepCount = 7)
+        val toDelete = DriveBackupPlanner.selectBackupsToDelete(olderDays + sameDayEdits, keepCount = 7, zoneId = ZoneOffset.UTC)
         assertEquals(
             listOf("today-06", "today-05", "today-04", "today-03", "today-02", "today-01"),
             toDelete.map { it.id },
         )
+    }
+
+    @Test
+    fun selectBackupsToDeleteBucketsByLocalTimeZone() {
+        val wib = ZoneId.of("Asia/Jakarta")
+        val files = listOf(
+            // 2026-12-06 23:00 UTC is 2026-12-07 06:00 WIB (same local day as 08:00 WIB).
+            DriveFileEntry(id = "wib-06", name = "buku-kas-06.json", createdTime = "2026-12-06T23:00:00Z"),
+            DriveFileEntry(id = "wib-08", name = "buku-kas-08.json", createdTime = "2026-12-07T01:00:00Z"),
+            DriveFileEntry(id = "wib-prev", name = "buku-kas-prev.json", createdTime = "2026-12-06T15:00:00Z"),
+        )
+        val toDelete = DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 2, zoneId = wib)
+        assertEquals(listOf("wib-06"), toDelete.map { it.id })
     }
 
     @Test

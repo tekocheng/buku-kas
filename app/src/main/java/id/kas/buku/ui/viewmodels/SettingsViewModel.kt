@@ -31,9 +31,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 data class SettingsStatus(
     val busy: Boolean = false,
@@ -60,6 +57,7 @@ class SettingsViewModel(
     private val onDataChanged: () -> Unit = {},
     private val onClearCloudDirty: () -> Unit = {},
     private val onScheduleDriveSync: () -> Unit = {},
+    private val onEnqueueFollowUpSync: () -> Unit = {},
     private val onCancelDriveSync: () -> Unit = {},
     val currentVersion: String = "1.0.1",
     private val onCheckUpdate: suspend () -> Result<UpdateInfo?> = { Result.success(null) },
@@ -93,8 +91,6 @@ class SettingsViewModel(
 
     private val _pendingShareIntent = MutableStateFlow<Intent?>(null)
     val pendingShareIntent: StateFlow<Intent?> = _pendingShareIntent.asStateFlow()
-
-    private val stampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
 
     init {
         availableUpdateFlow?.let { flow ->
@@ -217,18 +213,26 @@ class SettingsViewModel(
                 receiptFooter = footer.take(200),
             )
         }
+        onDataChanged()
         _status.value = SettingsStatus(message = "Profil usaha disimpan.")
     }
 
     fun savePrinter(name: String, address: String, paperWidthMm: Int) {
+        val widthChanged = shopPrefs.profile.value.paperWidthMm != if (paperWidthMm >= 80) 80 else 58
         shopPrefs.update {
             it.copy(printerName = name, printerAddress = address, paperWidthMm = paperWidthMm)
+        }
+        if (widthChanged) {
+            onDataChanged()
         }
         _status.value = SettingsStatus(message = "Pengaturan printer disimpan.")
     }
 
     fun setPaperWidth(widthMm: Int) {
-        shopPrefs.update { it.copy(paperWidthMm = widthMm) }
+        val normalized = if (widthMm >= 80) 80 else 58
+        if (shopPrefs.profile.value.paperWidthMm == normalized) return
+        shopPrefs.update { it.copy(paperWidthMm = normalized) }
+        onDataChanged()
     }
 
     fun setAutoCutPaper(enabled: Boolean) {
@@ -280,6 +284,7 @@ class SettingsViewModel(
     }
 
     fun toggleServiceActive(service: ServiceEntity) {
+        if (_status.value.busy) return
         viewModelScope.launch {
             try {
                 serviceDao.setActive(service.id, !service.active)
@@ -400,7 +405,7 @@ class SettingsViewModel(
                 val services = serviceDao.getAll()
                 val transactions = txDao.getAllOrdered()
                 val json = BackupCodec.encodeJson(services, transactions, shopProfile = startProfile)
-                val fileName = "buku-kas-${LocalDateTime.now().format(stampFormatter)}.json"
+                val fileName = "buku-kas-${Formatters.formatFileStamp()}.json"
                 DriveRestClient.uploadSnapshotAndRotate(accessToken, fileName, json)
             }
             shopPrefs.update {
@@ -411,8 +416,17 @@ class SettingsViewModel(
                     cloudDirty = it.dataRevision != revisionAtStart,
                 )
             }
-            onScheduleDriveSync()
-            "Sync Google Drive selesai ($kept snapshot harian tersimpan)."
+            if (!startProfile.driveSyncEnabled) {
+                onScheduleDriveSync()
+            }
+            if (shopPrefs.profile.value.cloudDirty) {
+                onEnqueueFollowUpSync()
+            }
+            if (kept != null) {
+                "Sync Google Drive selesai ($kept snapshot harian tersimpan)."
+            } else {
+                "Sync Google Drive selesai."
+            }
         }
     }
 

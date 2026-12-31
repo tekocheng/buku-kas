@@ -82,6 +82,7 @@ private class AppViewModelFactory(private val app: BukuKasApp) : ViewModelProvid
                 onDataChanged = app::markCloudDirty,
                 onClearCloudDirty = app::clearCloudDirty,
                 onScheduleDriveSync = { DriveSyncScheduler.scheduleDailySync(app) },
+                onEnqueueFollowUpSync = { DriveSyncScheduler.enqueueDebouncedSync(app, followUp = true) },
                 onCancelDriveSync = { DriveSyncScheduler.cancelAll(app) },
                 currentVersion = currentVersion,
                 onCheckUpdate = { AppUpdater.checkForUpdate(currentVersion) },
@@ -122,12 +123,19 @@ private fun BukuKasRoot(
     val availableUpdate by app.availableUpdate.collectAsStateWithLifecycle()
 
     var setupChecked by remember { mutableStateOf(profile.setupCompleted) }
+    var sawMainScreen by remember { mutableStateOf(profile.setupCompleted) }
     var wizardSaving by remember { mutableStateOf(false) }
     var wizardError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         app.markSetupCompletedIfExistingUser()
         setupChecked = true
+    }
+
+    LaunchedEffect(profile.setupCompleted, setupChecked) {
+        if (setupChecked && profile.setupCompleted) {
+            sawMainScreen = true
+        }
     }
 
     if (!setupChecked) {
@@ -141,16 +149,17 @@ private fun BukuKasRoot(
             initialAddress = profile.address,
             initialPhone = profile.phone,
             initialPaperWidthMm = profile.paperWidthMm,
+            isReopening = sawMainScreen,
             isSaving = wizardSaving,
             errorMessage = wizardError,
             onSkip = { app.skipSetup() },
-            onFinish = { shopName, address, phone, template, paperWidthMm ->
+            onFinish = { shopName, address, phone, template, paperWidthMm, replacePresets ->
                 if (wizardSaving) return@SetupWizardScreen
                 wizardSaving = true
                 wizardError = null
                 scope.launch {
                     try {
-                        app.completeSetup(shopName, address, phone, template, paperWidthMm)
+                        app.completeSetup(shopName, address, phone, template, paperWidthMm, replacePresets)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

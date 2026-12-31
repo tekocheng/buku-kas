@@ -157,6 +157,7 @@ jobs:
           notes="$(printf 'Rilis stabil Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- In-app updater GitHub Releases dengan allowlist host HTTPS, batas ukuran 50 MB, dan verifikasi SHA-256 wajib.\n- Setup wizard 3 langkah (profil usaha, 20 template UMKM, lebar kertas thermal).\n- Perbaikan sync Google Drive, Room schema v2 + index serviceId, batas baca backup, printer thermal auto-cutter opsional, saldo laci tunai, aksesibilitas, dan mode gelap cold start.\n- SHA-256: %s' "${tag}" "${digest}")"
           if gh release view "${tag}" >/dev/null 2>&1; then
             gh release upload "${tag}" "release/${apk_name}" release/SHA256SUMS.txt --clobber
+            gh release edit "${tag}" --notes "${notes}"
           else
             gh release create "${tag}" "release/${apk_name}" release/SHA256SUMS.txt \
               --target "${TARGET_SHA}" \

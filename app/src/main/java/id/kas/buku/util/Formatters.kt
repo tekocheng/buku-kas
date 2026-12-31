@@ -5,6 +5,7 @@ import id.kas.buku.data.TransactionEntity
 import id.kas.buku.data.TransactionType
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -17,6 +18,8 @@ object Formatters {
     private val fullDateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", indonesiaLocale)
     private val dateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", indonesiaLocale)
     private val isoDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private val fileStampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
+    private val trailingDecimalRegex = Regex(""",\d{1,2}$""")
 
     fun rupiah(amount: Long): String {
         val negative = amount < 0L
@@ -53,8 +56,12 @@ object Formatters {
         else -> raw.trim().ifEmpty { "Umum" }
     }
 
+    // Strip Indonesian trailing cents (,00) so pasted prices do not multiply by 100.
+    fun sanitizeRupiahInput(raw: String, maxDigits: Int = 12): String =
+        raw.trim().replace(trailingDecimalRegex, "").filter(Char::isDigit).take(maxDigits)
+
     fun parseRupiahDigits(raw: String): Long? {
-        val digits = raw.filter(Char::isDigit)
+        val digits = raw.trim().replace(trailingDecimalRegex, "").filter(Char::isDigit)
         if (digits.isEmpty() || digits.length > 12) return null
         return digits.toLongOrNull()
     }
@@ -83,8 +90,8 @@ object Formatters {
         val prefix = if (negative) "-Rp " else "Rp "
         val absDouble = if (amount == Long.MIN_VALUE) Long.MAX_VALUE.toDouble() else kotlin.math.abs(amount).toDouble()
         return when {
-            absDouble >= 1_000_000_000.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000_000.0).removeSuffix(",0")}M"
-            absDouble >= 1_000_000.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000.0).removeSuffix(",0")}jt"
+            absDouble >= 999_950_000.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000_000.0).removeSuffix(",0")}M"
+            absDouble >= 999_500.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000.0).removeSuffix(",0")}jt"
             absDouble >= 1_000.0 -> "${prefix}${"%.0f".format(indonesiaLocale, absDouble / 1_000.0)}rb"
             else -> rupiah(amount)
         }
@@ -98,6 +105,9 @@ object Formatters {
             else -> "$bytes B"
         }
     }
+
+    fun formatFileStamp(dateTime: LocalDateTime = LocalDateTime.now()): String =
+        dateTime.format(fileStampFormatter)
 
     fun formatDriveTimestamp(isoUtc: String, zoneId: ZoneId = ZoneId.systemDefault()): String =
         runCatching {
@@ -158,18 +168,18 @@ object Formatters {
         val w = lineWidth.coerceIn(24, 64)
         val divider = "-".repeat(w)
         val lines = mutableListOf<String>()
-        lines += centerLine(profile.shopName.ifBlank { "Buku Kas" }, w)
+        lines += wrapText(profile.shopName.ifBlank { "Buku Kas" }, w).map { centerLine(it, w) }
         if (profile.address.isNotBlank()) lines += wrapText(profile.address, w).map { centerLine(it, w) }
-        if (profile.phone.isNotBlank()) lines += centerLine(profile.phone, w)
+        if (profile.phone.isNotBlank()) lines += wrapText(profile.phone, w).map { centerLine(it, w) }
         if (tx.type == TransactionType.EXPENSE) {
             lines += centerLine("BUKTI PENGELUARAN", w)
         }
         lines += divider
         lines += keyValue("No", "#${tx.id.coerceAtLeast(1)}", w)
         lines += keyValue("Waktu", formatDateTime(tx.createdAtEpochMs, zoneId), w)
-        tx.expenseCategory?.let { lines += keyValue("Kategori", it.label, w) }
-        tx.plateNumber?.let { lines += keyValue("Ref/Plat", it, w) }
-        tx.customerName?.takeIf { it.isNotBlank() }?.let { lines += keyValue("Pelanggan", it, w) }
+        tx.expenseCategory?.let { lines += keyValueWrapped("Kategori", it.label, w) }
+        tx.plateNumber?.let { lines += keyValueWrapped("Ref/Plat", it, w) }
+        tx.customerName?.takeIf { it.isNotBlank() }?.let { lines += keyValueWrapped("Pelanggan", it, w) }
         lines += divider
         lines += keyValueWrapped(tx.serviceNameSnapshot, rupiah(tx.amountRupiah), w)
         lines += keyValue("Bayar", tx.paymentMethod.label, w)
@@ -207,13 +217,17 @@ object Formatters {
             return listOf(label + " ".repeat(width - label.length - value.length) + value)
         }
         val wrapped = wrapText(label, width)
-        if (wrapped.isEmpty()) return listOf(value)
+        if (wrapped.isEmpty()) return wrapText(value, width)
         val last = wrapped.last()
         return if (last.length + 1 + value.length <= width) {
             wrapped.dropLast(1) + (last + " ".repeat(width - last.length - value.length) + value)
         } else {
-            val rightAligned = if (value.length >= width) value else " ".repeat(width - value.length) + value
-            wrapped + rightAligned
+            val valueLines = if (value.length >= width) {
+                wrapText(value, width)
+            } else {
+                listOf(" ".repeat(width - value.length) + value)
+            }
+            wrapped + valueLines
         }
     }
 

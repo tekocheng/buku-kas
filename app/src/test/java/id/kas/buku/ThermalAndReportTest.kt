@@ -65,6 +65,29 @@ class ThermalAndReportTest {
     }
 
     @Test
+    fun receiptWrapsLongShopNameAndValuesWithin58mm() {
+        val tx = TransactionEntity(
+            id = 9L,
+            exportUuid = "tx-9",
+            type = TransactionType.INCOME,
+            amountRupiah = 35_000L,
+            paymentMethod = PaymentMethod.TUNAI,
+            serviceNameSnapshot = "Cuci Motor",
+            plateNumber = "B1234ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            customerName = "Budi Santoso Pelanggan Setia Cabang Utama",
+            createdAtEpochMs = ZonedDateTime.of(2026, 12, 30, 10, 15, 0, 0, ZoneId.of("Asia/Makassar"))
+                .toInstant().toEpochMilli(),
+        )
+        val profile = ShopProfile(
+            shopName = "Usaha Cuci Kendaraan dan Laundry Maju Jaya Abadi",
+            paperWidthMm = 58,
+        )
+        val receipt = Formatters.buildReceiptText(tx, profile, zoneId = ZoneId.of("Asia/Makassar"))
+        assertTrue(receipt.contains("Abadi"))
+        assertTrue(receipt.lines().all { it.length <= 32 })
+    }
+
+    @Test
     fun escPosEncoderEmitsInitAsciiAndOptionalCutBytes() {
         val withoutCut = EscPosEncoder.encodeText("Buku Kas — Usaha • OK", cutPaper = false)
         assertEquals(0x1B.toByte(), withoutCut[0])
@@ -96,17 +119,17 @@ class ThermalAndReportTest {
         val zone = ZoneId.of("Asia/Makassar")
         val d1 = ZonedDateTime.of(2026, 12, 29, 23, 30, 0, 0, zone).toInstant().toEpochMilli()
         val d2 = ZonedDateTime.of(2026, 12, 30, 0, 30, 0, 0, zone).toInstant().toEpochMilli()
+        // Ordered newest-first to match TransactionDao.observeInRange.
         val rows = listOf(
             TransactionEntity(
-                id = 1L,
-                exportUuid = "1",
-                type = TransactionType.INCOME,
-                amountRupiah = 140_000L,
-                paymentMethod = PaymentMethod.QRIS,
-                serviceNameSnapshot = "Paket A",
-                plateNumber = "b 1234 ab",
-                customerName = "Andi",
-                createdAtEpochMs = d1,
+                id = 3L,
+                exportUuid = "3",
+                type = TransactionType.EXPENSE,
+                amountRupiah = 20_000L,
+                paymentMethod = PaymentMethod.TUNAI,
+                serviceNameSnapshot = "Bahan",
+                expenseCategory = ExpenseCategory.BAHAN_OPERASIONAL,
+                createdAtEpochMs = d2,
             ),
             TransactionEntity(
                 id = 2L,
@@ -117,17 +140,20 @@ class ThermalAndReportTest {
                 serviceNameSnapshot = "Jasa B",
                 plateNumber = "B 1234  AB",
                 customerName = "",
+                customerPhone = null,
                 createdAtEpochMs = d2,
             ),
             TransactionEntity(
-                id = 3L,
-                exportUuid = "3",
-                type = TransactionType.EXPENSE,
-                amountRupiah = 20_000L,
-                paymentMethod = PaymentMethod.TUNAI,
-                serviceNameSnapshot = "Bahan",
-                expenseCategory = ExpenseCategory.BAHAN_OPERASIONAL,
-                createdAtEpochMs = d2,
+                id = 1L,
+                exportUuid = "1",
+                type = TransactionType.INCOME,
+                amountRupiah = 140_000L,
+                paymentMethod = PaymentMethod.QRIS,
+                serviceNameSnapshot = "Paket A",
+                plateNumber = "b 1234 ab",
+                customerName = "Andi",
+                customerPhone = "081234567890",
+                createdAtEpochMs = d1,
             ),
         )
 
@@ -152,6 +178,7 @@ class ThermalAndReportTest {
         assertEquals(2, ref.visits)
         assertEquals(165_000L, ref.totalSpentRupiah)
         assertEquals("Andi", ref.customerName)
+        assertEquals("081234567890", ref.customerPhone)
     }
 
     @Test

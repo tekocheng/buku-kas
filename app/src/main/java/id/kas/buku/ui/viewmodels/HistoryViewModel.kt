@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,8 +49,10 @@ class HistoryViewModel(
     private var isMutating = false
 
     val transactions: StateFlow<List<TransactionEntity>> = _filter
-        .flatMapLatest { f ->
-            val range = DateRanges.forLocalDate(f.date)
+        .map { it.date }
+        .distinctUntilChanged()
+        .flatMapLatest { date ->
+            val range = DateRanges.forLocalDate(date)
             transactionDao.observeInRange(range.startMsInclusive, range.endMsExclusive)
         }
         .combine(_filter) { items, f ->

@@ -21,9 +21,6 @@ interface ServiceDao {
     @Query("SELECT id FROM services WHERE exportUuid = :uuid LIMIT 1")
     suspend fun getIdByUuid(uuid: String): Long?
 
-    @Query("SELECT COUNT(*) FROM services")
-    suspend fun count(): Int
-
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(service: ServiceEntity): Long
 

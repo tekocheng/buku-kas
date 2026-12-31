@@ -18,7 +18,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 class BukuKasApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.create(this) }
@@ -26,6 +28,7 @@ class BukuKasApp : Application() {
     val backupStorage: BackupStorage by lazy { BackupStorage(this, database, shopPrefs) }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val printMutex = Mutex()
 
     private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
     val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
@@ -52,20 +55,25 @@ class BukuKasApp : Application() {
         }
     }
 
-    suspend fun markSetupCompletedIfExistingUser() {
+    private suspend fun hasExistingUserData(): Boolean {
         val current = shopPrefs.profile.value
-        if (current.setupCompleted) return
         val hasExistingProfile = current.shopName != "Buku Kas" ||
             current.address.isNotBlank() ||
             current.phone.isNotBlank() ||
             current.lastBackupEpochMs > 0L ||
             current.driveSyncEnabled
-        val hasExistingTx = if (hasExistingProfile) {
-            false
-        } else {
-            withContext(Dispatchers.IO) { database.transactionDao().count() > 0 }
+        if (hasExistingProfile) return true
+        return withContext(Dispatchers.IO) {
+            if (database.transactionDao().count() > 0) return@withContext true
+            val defaultItems = BusinessTemplates.DEFAULT_UMUM.items.associate { it.name to it.priceRupiah }
+            val services = database.serviceDao().getAll()
+            services.size != defaultItems.size || services.any { defaultItems[it.name] != it.priceRupiah }
         }
-        if (hasExistingProfile || hasExistingTx) {
+    }
+
+    suspend fun markSetupCompletedIfExistingUser() {
+        if (shopPrefs.profile.value.setupCompleted) return
+        if (hasExistingUserData()) {
             shopPrefs.update { it.copy(setupCompleted = true) }
         }
     }
@@ -76,9 +84,9 @@ class BukuKasApp : Application() {
         phone: String,
         template: BusinessTemplate?,
         paperWidthMm: Int,
+        replacePresets: Boolean,
     ) {
-        val templateChanged = template != null && template.id != BusinessTemplates.DEFAULT_UMUM.id
-        if (templateChanged) {
+        if (replacePresets && template != null) {
             database.withTransaction {
                 database.transactionDao().clearAllServiceIds()
                 database.serviceDao().deleteAll()
@@ -94,9 +102,7 @@ class BukuKasApp : Application() {
                 setupCompleted = true,
             )
         }
-        if (templateChanged) {
-            markCloudDirty()
-        }
+        markCloudDirty()
     }
 
     fun skipSetup() {
@@ -110,11 +116,16 @@ class BukuKasApp : Application() {
     suspend fun checkUpdateIfDue() {
         val now = System.currentTimeMillis()
         val last = shopPrefs.profile.value.lastUpdateCheckEpochMs
-        if (last > 0L && now - last < AppUpdater.CHECK_INTERVAL_MS) return
-        shopPrefs.update { it.copy(lastUpdateCheckEpochMs = now) }
+        if (last > 0L && now >= last && now - last < AppUpdater.CHECK_INTERVAL_MS) return
         val result = AppUpdater.checkForUpdate(AppUpdater.currentVersionName(this))
         result.onSuccess { info ->
+            shopPrefs.update { it.copy(lastUpdateCheckEpochMs = now) }
             _availableUpdate.value = info
+        }.onFailure { err ->
+            // Back off only on rate limits so offline launches retry on next app open.
+            if (err.message?.contains("Batas cek GitHub", ignoreCase = true) == true) {
+                shopPrefs.update { it.copy(lastUpdateCheckEpochMs = now) }
+            }
         }
     }
 
@@ -126,12 +137,21 @@ class BukuKasApp : Application() {
         printerAddress: String,
         receiptText: String,
         cutPaper: Boolean,
-    ): Result<Unit> = appScope.async {
-        BluetoothThermalPrinter.printText(
-            context = this@BukuKasApp,
-            printerAddress = printerAddress,
-            receiptText = receiptText,
-            cutPaper = cutPaper,
-        )
-    }.await()
+    ): Result<Unit> {
+        if (!printMutex.tryLock()) {
+            return Result.failure(IOException("Sedang mencetak nota lain. Tunggu sebentar."))
+        }
+        return try {
+            appScope.async {
+                BluetoothThermalPrinter.printText(
+                    context = this@BukuKasApp,
+                    printerAddress = printerAddress,
+                    receiptText = receiptText,
+                    cutPaper = cutPaper,
+                )
+            }.await()
+        } finally {
+            printMutex.unlock()
+        }
+    }
 }

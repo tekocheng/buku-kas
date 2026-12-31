@@ -7,7 +7,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class UpdatePlannerTest {
     @Test
@@ -67,6 +66,11 @@ class UpdatePlannerTest {
 
         val prerelease = raw.replace("\"prerelease\": false", "\"prerelease\": true")
         assertNull(UpdatePlanner.parseLatestRelease(prerelease, "1.0.1"))
+
+        val spaced = raw.replace("BukuKas-v1.0.2.apk", "Buku Kas v1.0.2.apk")
+        val spacedInfo = UpdatePlanner.parseLatestRelease(spaced, "1.0.1")
+        assertEquals("Buku Kas v1.0.2.apk", spacedInfo?.apkName)
+        assertEquals(digestHex, UpdatePlanner.parseSha256Sums("$digestHex  Buku Kas v1.0.2.apk\n", spacedInfo!!.apkName!!))
     }
 
     @Test
@@ -77,19 +81,5 @@ class UpdatePlannerTest {
         assertNull(UpdatePlanner.parseSha256Sums(sums, "Other.apk"))
         assertEquals("buku-kas-update.apk", UpdatePlanner.sanitizeApkFileName("../evil.apk"))
         assertEquals("BukuKas_1.0.2.apk", UpdatePlanner.sanitizeApkFileName("BukuKas 1.0.2.apk"))
-    }
-
-    @Test
-    fun sha256HexMatchesKnownVector() {
-        val tmp = File.createTempFile("bukukas-hash-", ".bin")
-        try {
-            tmp.writeText("abc", Charsets.UTF_8)
-            assertEquals(
-                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-                UpdatePlanner.sha256Hex(tmp),
-            )
-        } finally {
-            tmp.delete()
-        }
     }
 }

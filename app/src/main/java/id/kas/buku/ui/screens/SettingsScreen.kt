@@ -42,8 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,6 +73,7 @@ import id.kas.buku.data.RestoreMode
 import id.kas.buku.data.ServiceEntity
 import id.kas.buku.data.ShopProfile
 import id.kas.buku.ui.components.LedgerCard
+import id.kas.buku.ui.components.LedgerSwitch
 import id.kas.buku.ui.components.SectionLabel
 import id.kas.buku.ui.components.SegmentedTabs
 import id.kas.buku.ui.icons.AppIcons
@@ -162,6 +161,7 @@ fun SettingsScreen(
     var pendingDriveActionKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDriveEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDriveEntryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var driveAuthBusy by remember { mutableStateOf(false) }
 
     fun dispatchDriveAction(key: String, token: String) {
         when (key) {
@@ -202,39 +202,39 @@ fun SettingsScreen(
     }
 
     fun requestDriveAction(key: String, entry: DriveFileEntry? = null) {
+        if (driveAuthBusy || status.busy) return
+        driveAuthBusy = true
         if (entry != null) {
             pendingDriveEntryId = entry.id
             pendingDriveEntryName = entry.name
         }
         scope.launch {
-            when (val res = DriveAuth.requestToken(context)) {
-                is DriveTokenResult.Token -> dispatchDriveAction(key, res.accessToken)
-                is DriveTokenResult.NeedsConsent -> {
-                    pendingDriveActionKey = key
-                    driveConsentLauncher.launch(IntentSenderRequest.Builder(res.pendingIntent).build())
+            try {
+                when (val res = DriveAuth.requestToken(context)) {
+                    is DriveTokenResult.Token -> dispatchDriveAction(key, res.accessToken)
+                    is DriveTokenResult.NeedsConsent -> {
+                        pendingDriveActionKey = key
+                        driveConsentLauncher.launch(IntentSenderRequest.Builder(res.pendingIntent).build())
+                    }
+                    is DriveTokenResult.RetryableFailure -> {
+                        pendingDriveEntryId = null
+                        pendingDriveEntryName = null
+                        viewModel.showMessage(res.message, isError = true)
+                    }
+                    is DriveTokenResult.Failure -> {
+                        pendingDriveEntryId = null
+                        pendingDriveEntryName = null
+                        viewModel.showMessage(res.message, isError = true)
+                    }
                 }
-                is DriveTokenResult.RetryableFailure -> {
-                    pendingDriveEntryId = null
-                    pendingDriveEntryName = null
-                    viewModel.showMessage(res.message, isError = true)
-                }
-                is DriveTokenResult.Failure -> {
-                    pendingDriveEntryId = null
-                    pendingDriveEntryName = null
-                    viewModel.showMessage(res.message, isError = true)
-                }
+            } finally {
+                driveAuthBusy = false
             }
         }
     }
 
-    var confirmReplacePreview by remember { mutableStateOf<id.kas.buku.data.BackupPreview?>(null) }
-
-    val versionLabel = remember(context) {
-        runCatching {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "v${info.versionName}"
-        }.getOrDefault("v1.0.0")
-    }
+    var confirmReplace by rememberSaveable { mutableStateOf(false) }
+    val versionLabel = "v${viewModel.currentVersion}"
 
     fun dispatchBtAction(key: String) {
         when (key) {
@@ -250,15 +250,10 @@ fun SettingsScreen(
             }
             "test" -> {
                 testingPrint = true
-                val app = context.applicationContext as? BukuKasApp
+                val app = context.applicationContext as BukuKasApp
                 val sample = buildTestReceipt(profile)
                 scope.launch {
-                    val result = if (app != null) {
-                        app.printReceipt(profile.printerAddress, sample, profile.autoCutPaper)
-                    } else {
-                        BluetoothThermalPrinter.printText(context, profile.printerAddress, sample, profile.autoCutPaper)
-                    }
-                    result
+                    app.printReceipt(profile.printerAddress, sample, profile.autoCutPaper)
                         .onSuccess { viewModel.showMessage("Tes cetak terkirim.") }
                         .onFailure { err ->
                             viewModel.showMessage(err.message ?: "Tes cetak gagal.", isError = true)
@@ -486,16 +481,10 @@ fun SettingsScreen(
                                 color = MaterialTheme.ledgerColors.mutedText,
                             )
                         }
-                        Switch(
+                        LedgerSwitch(
                             checked = svc.active,
+                            enabled = !status.busy,
                             onCheckedChange = { viewModel.toggleServiceActive(svc) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
-                            ),
                         )
                     }
                 }
@@ -546,16 +535,9 @@ fun SettingsScreen(
                             color = MaterialTheme.ledgerColors.mutedText,
                         )
                     }
-                    Switch(
+                    LedgerSwitch(
                         checked = profile.autoCutPaper,
                         onCheckedChange = viewModel::setAutoCutPaper,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
-                        ),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -639,9 +621,9 @@ fun SettingsScreen(
                             color = MaterialTheme.ledgerColors.mutedText,
                         )
                     }
-                    Switch(
+                    LedgerSwitch(
                         checked = profile.driveSyncEnabled,
-                        enabled = !status.busy,
+                        enabled = !status.busy && !driveAuthBusy,
                         onCheckedChange = { enable ->
                             if (enable) {
                                 requestDriveAction("sync")
@@ -649,13 +631,6 @@ fun SettingsScreen(
                                 viewModel.disableDriveSync()
                             }
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
-                        ),
                     )
                 }
 
@@ -666,7 +641,7 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = { requestDriveAction("sync") },
-                        enabled = !status.busy,
+                        enabled = !status.busy && !driveAuthBusy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
@@ -676,7 +651,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = { requestDriveAction("list") },
-                        enabled = !status.busy,
+                        enabled = !status.busy && !driveAuthBusy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
@@ -946,16 +921,7 @@ fun SettingsScreen(
 
     if (showTemplatePicker) {
         var templateQuery by rememberSaveable { mutableStateOf("") }
-        val filteredTemplates = remember(templateQuery) {
-            val q = templateQuery.trim().lowercase()
-            if (q.isEmpty()) {
-                BusinessTemplates.ALL
-            } else {
-                BusinessTemplates.ALL.filter { tpl ->
-                    tpl.label.lowercase().contains(q) || tpl.items.any { it.name.lowercase().contains(q) }
-                }
-            }
-        }
+        val filteredTemplates = remember(templateQuery) { BusinessTemplates.filter(templateQuery) }
         AlertDialog(
             onDismissRequest = { showTemplatePicker = false },
             title = { Text("Pilih template usaha (${BusinessTemplates.ALL.size})") },
@@ -1119,7 +1085,9 @@ fun SettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { requestDriveAction("download", entry) }
+                                    .clickable(enabled = !status.busy && !driveAuthBusy) {
+                                        requestDriveAction("download", entry)
+                                    }
                                     .padding(vertical = 10.dp),
                             ) {
                                 Text(entry.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
@@ -1140,9 +1108,12 @@ fun SettingsScreen(
     }
 
     val backupPreview = pendingBackup
-    if (backupPreview != null) {
+    if (backupPreview != null && !confirmReplace) {
         AlertDialog(
-            onDismissRequest = viewModel::dismissPendingBackup,
+            onDismissRequest = {
+                confirmReplace = false
+                viewModel.dismissPendingBackup()
+            },
             title = { Text("Mode restore JSON") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1159,6 +1130,7 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             viewModel.importPreview(backupPreview, RestoreMode.MERGE)
+                            confirmReplace = false
                             viewModel.dismissPendingBackup()
                         },
                         shape = RoundedCornerShape(10.dp),
@@ -1167,10 +1139,7 @@ fun SettingsScreen(
                         Text("Gabung data (aman, skip duplikat)")
                     }
                     OutlinedButton(
-                        onClick = {
-                            confirmReplacePreview = backupPreview
-                            viewModel.dismissPendingBackup()
-                        },
+                        onClick = { confirmReplace = true },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
                         border = BorderStroke(1.dp, MaterialTheme.ledgerColors.expense.copy(alpha = 0.5f)),
@@ -1181,31 +1150,36 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = viewModel::dismissPendingBackup) { Text("Batal") }
+                TextButton(
+                    onClick = {
+                        confirmReplace = false
+                        viewModel.dismissPendingBackup()
+                    },
+                ) { Text("Batal") }
             },
         )
     }
 
-    val replaceTarget = confirmReplacePreview
-    if (replaceTarget != null) {
-        val isEmptyBackup = replaceTarget.transactionCount == 0 && replaceTarget.serviceCount == 0
+    if (backupPreview != null && confirmReplace) {
+        val isEmptyBackup = backupPreview.transactionCount == 0 && backupPreview.serviceCount == 0
         AlertDialog(
-            onDismissRequest = { confirmReplacePreview = null },
+            onDismissRequest = { confirmReplace = false },
             title = { Text(if (isEmptyBackup) "Peringatan: backup kosong" else "Ganti seluruh data?") },
             text = {
                 Text(
                     if (isEmptyBackup) {
                         "File ini berisi 0 preset dan 0 transaksi. Melanjutkan akan mengosongkan seluruh data di HP ini."
                     } else {
-                        "Semua data di HP ini akan diganti dengan ${replaceTarget.serviceCount} preset dan ${replaceTarget.transactionCount} transaksi dari file backup."
+                        "Semua data di HP ini akan diganti dengan ${backupPreview.serviceCount} preset dan ${backupPreview.transactionCount} transaksi dari file backup."
                     },
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.importPreview(replaceTarget, RestoreMode.REPLACE)
-                        confirmReplacePreview = null
+                        viewModel.importPreview(backupPreview, RestoreMode.REPLACE)
+                        confirmReplace = false
+                        viewModel.dismissPendingBackup()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
                     shape = RoundedCornerShape(10.dp),
@@ -1214,7 +1188,12 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReplacePreview = null }) { Text("Batal") }
+                TextButton(
+                    onClick = {
+                        confirmReplace = false
+                        viewModel.dismissPendingBackup()
+                    },
+                ) { Text("Batal") }
             },
         )
     }
@@ -1284,7 +1263,7 @@ private fun ServiceFormDialog(
                 }
                 OutlinedTextField(
                     value = price,
-                    onValueChange = { price = it.filter(Char::isDigit).take(12); error = null },
+                    onValueChange = { price = Formatters.sanitizeRupiahInput(it); error = null },
                     label = { Text("Harga (Rp)") },
                     prefix = { Text("Rp ") },
                     singleLine = true,
