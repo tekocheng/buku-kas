@@ -182,6 +182,48 @@ class ThermalAndReportTest {
     }
 
     @Test
+    fun reportAggregatorKeepsFirstRowOnEqualTimestampTie() {
+        val zone = ZoneId.of("Asia/Makassar")
+        val sameTs = ZonedDateTime.of(2026, 12, 30, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+        // Ordered newest-first (id DESC) to match TransactionDao.observeInRange.
+        val rows = listOf(
+            TransactionEntity(
+                id = 2L,
+                exportUuid = "2",
+                type = TransactionType.INCOME,
+                amountRupiah = 30_000L,
+                paymentMethod = PaymentMethod.TUNAI,
+                serviceNameSnapshot = "Jasa B",
+                plateNumber = "B 5678 CD",
+                customerName = "Budi",
+                customerPhone = "",
+                createdAtEpochMs = sameTs,
+            ),
+            TransactionEntity(
+                id = 1L,
+                exportUuid = "1",
+                type = TransactionType.INCOME,
+                amountRupiah = 20_000L,
+                paymentMethod = PaymentMethod.QRIS,
+                serviceNameSnapshot = "Jasa A",
+                plateNumber = "b 5678  cd",
+                customerName = "Andi",
+                customerPhone = "081234567890",
+                createdAtEpochMs = sameTs,
+            ),
+        )
+
+        val day = LocalDate.of(2026, 12, 30)
+        val summary = ReportAggregator.summarize(rows, day, day, zone)
+        val ref = summary.referenceSummaries.single()
+        assertEquals("B 5678 CD", ref.referenceCode)
+        assertEquals(2, ref.visits)
+        assertEquals(50_000L, ref.totalSpentRupiah)
+        assertEquals("Budi", ref.customerName)
+        assertEquals("081234567890", ref.customerPhone)
+    }
+
+    @Test
     fun reportAggregatorCapsRangeAndBucketsDailyPoints() {
         val start = LocalDate.of(2025, 1, 1)
         val summary = ReportAggregator.summarize(emptyList(), start, start.plusYears(3), ZoneId.of("Asia/Makassar"))

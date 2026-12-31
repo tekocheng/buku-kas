@@ -102,7 +102,7 @@ object ReportAggregator {
                 val ref = Formatters.normalizeReference(tx.plateNumber)
                 if (ref != null) {
                     val prevRef = byRef[ref]
-                    val newer = prevRef == null || tx.createdAtEpochMs >= prevRef.lastVisitEpochMs
+                    val newer = prevRef == null || tx.createdAtEpochMs > prevRef.lastVisitEpochMs
                     val txName = tx.customerName?.takeIf { it.isNotBlank() }
                     val txPhone = tx.customerPhone?.takeIf { it.isNotBlank() }
                     byRef[ref] = ReferenceSummary(
