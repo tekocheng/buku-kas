@@ -35,6 +35,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import id.kas.buku.cloud.DriveSyncScheduler
 import id.kas.buku.ui.icons.AppIcons
 import id.kas.buku.ui.screens.CashierScreen
 import id.kas.buku.ui.screens.HistoryScreen
@@ -65,7 +66,15 @@ private class AppViewModelFactory(private val app: BukuKasApp) : ViewModelProvid
         modelClass.isAssignableFrom(ReportViewModel::class.java) ->
             ReportViewModel(app.database.transactionDao()) as T
         modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-            SettingsViewModel(app.database, app.shopPrefs, app.backupStorage, app::markCloudDirty) as T
+            SettingsViewModel(
+                database = app.database,
+                shopPrefs = app.shopPrefs,
+                backupStorage = app.backupStorage,
+                onDataChanged = app::markCloudDirty,
+                onClearCloudDirty = app::clearCloudDirty,
+                onScheduleDriveSync = { DriveSyncScheduler.scheduleDailySync(app) },
+                onCancelDriveSync = { DriveSyncScheduler.cancelAll(app) },
+            ) as T
         else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
     }
 }
@@ -141,7 +150,7 @@ private fun BukuKasRoot(
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
-                                    contentDescription = tab.label,
+                                    contentDescription = null,
                                 )
                             },
                             label = {

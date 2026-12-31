@@ -2,12 +2,14 @@ package id.kas.buku.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,19 +49,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.kas.buku.BukuKasApp
 import id.kas.buku.cloud.DriveAuth
+import id.kas.buku.cloud.DriveFileEntry
 import id.kas.buku.cloud.DriveTokenResult
-import id.kas.buku.data.BusinessTemplate
 import id.kas.buku.data.BusinessTemplates
 import id.kas.buku.data.ExportFormat
 import id.kas.buku.data.RestoreMode
@@ -90,56 +95,108 @@ fun SettingsScreen(
     val status by viewModel.status.collectAsStateWithLifecycle()
     val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
     val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
+    val pendingShareIntent by viewModel.pendingShareIntent.collectAsStateWithLifecycle()
 
-    var name by remember { mutableStateOf(profile.shopName) }
-    var address by remember { mutableStateOf(profile.address) }
-    var phone by remember { mutableStateOf(profile.phone) }
-    var footer by remember { mutableStateOf(profile.receiptFooter) }
+    LaunchedEffect(pendingShareIntent) {
+        val intent = pendingShareIntent ?: return@LaunchedEffect
+        viewModel.consumeShareIntent()
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.showMessage("Tidak ada aplikasi tujuan untuk menerima file backup.", isError = true)
+        }
+    }
 
-    LaunchedEffect(profile) {
+    var name by rememberSaveable { mutableStateOf(profile.shopName) }
+    var address by rememberSaveable { mutableStateOf(profile.address) }
+    var phone by rememberSaveable { mutableStateOf(profile.phone) }
+    var footer by rememberSaveable { mutableStateOf(profile.receiptFooter) }
+
+    LaunchedEffect(profile.shopName, profile.address, profile.phone, profile.receiptFooter) {
         name = profile.shopName
         address = profile.address
         phone = profile.phone
         footer = profile.receiptFooter
     }
 
-    var editingService by remember { mutableStateOf<ServiceEntity?>(null) }
-    var deletingService by remember { mutableStateOf<ServiceEntity?>(null) }
-    var showAddService by remember { mutableStateOf(false) }
-    var showTemplatePicker by remember { mutableStateOf(false) }
-    var pendingTemplate by remember { mutableStateOf<BusinessTemplate?>(null) }
+    var editingServiceId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingServiceId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showAddService by rememberSaveable { mutableStateOf(false) }
+    var showTemplatePicker by rememberSaveable { mutableStateOf(false) }
+    var pendingTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var showPrinterPicker by remember { mutableStateOf(false) }
+    val editingService = remember(services, editingServiceId) { editingServiceId?.let { id -> services.firstOrNull { it.id == id } } }
+    val deletingService = remember(services, deletingServiceId) { deletingServiceId?.let { id -> services.firstOrNull { it.id == id } } }
+    val pendingTemplate = remember(pendingTemplateId) { pendingTemplateId?.let { id -> BusinessTemplates.ALL.firstOrNull { it.id == id } } }
+
+    var showPrinterPicker by rememberSaveable { mutableStateOf(false) }
     var pairedPrinters by remember { mutableStateOf<List<PairedPrinter>>(emptyList()) }
     var testingPrint by remember { mutableStateOf(false) }
-    var pendingBtAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var pendingDriveTokenAction by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var pendingBtActionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDriveActionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDriveEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDriveEntryName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun dispatchDriveAction(key: String, token: String) {
+        when (key) {
+            "sync" -> viewModel.syncNowToDrive(token)
+            "list" -> viewModel.loadDriveBackups(token)
+            "download" -> {
+                val id = pendingDriveEntryId
+                val entryName = pendingDriveEntryName
+                if (!id.isNullOrBlank() && !entryName.isNullOrBlank()) {
+                    viewModel.downloadDriveBackupForRestore(token, DriveFileEntry(id = id, name = entryName))
+                }
+                pendingDriveEntryId = null
+                pendingDriveEntryName = null
+            }
+        }
+    }
 
     val driveConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        val action = pendingDriveTokenAction
-        pendingDriveTokenAction = null
-        if (result.resultCode == Activity.RESULT_OK && action != null) {
+        val actionKey = pendingDriveActionKey
+        pendingDriveActionKey = null
+        if (result.resultCode == Activity.RESULT_OK && actionKey != null) {
             DriveAuth.extractTokenFromIntent(context, result.data)
-                .onSuccess(action)
+                .onSuccess { token -> dispatchDriveAction(actionKey, token) }
                 .onFailure { err ->
+                    pendingDriveEntryId = null
+                    pendingDriveEntryName = null
                     viewModel.showMessage(err.message ?: "Gagal mengambil token Google Drive.", isError = true)
                 }
-        } else if (result.resultCode != Activity.RESULT_OK) {
-            viewModel.showMessage("Izin Google Drive dibatalkan.", isError = true)
+        } else {
+            pendingDriveEntryId = null
+            pendingDriveEntryName = null
+            if (result.resultCode != Activity.RESULT_OK) {
+                viewModel.showMessage("Izin Google Drive dibatalkan.", isError = true)
+            }
         }
     }
 
-    fun withDriveToken(onToken: (String) -> Unit) {
+    fun requestDriveAction(key: String, entry: DriveFileEntry? = null) {
+        if (entry != null) {
+            pendingDriveEntryId = entry.id
+            pendingDriveEntryName = entry.name
+        }
         scope.launch {
             when (val res = DriveAuth.requestToken(context)) {
-                is DriveTokenResult.Token -> onToken(res.accessToken)
+                is DriveTokenResult.Token -> dispatchDriveAction(key, res.accessToken)
                 is DriveTokenResult.NeedsConsent -> {
-                    pendingDriveTokenAction = onToken
+                    pendingDriveActionKey = key
                     driveConsentLauncher.launch(IntentSenderRequest.Builder(res.pendingIntent).build())
                 }
-                is DriveTokenResult.Failure -> viewModel.showMessage(res.message, isError = true)
+                is DriveTokenResult.RetryableFailure -> {
+                    pendingDriveEntryId = null
+                    pendingDriveEntryName = null
+                    viewModel.showMessage(res.message, isError = true)
+                }
+                is DriveTokenResult.Failure -> {
+                    pendingDriveEntryId = null
+                    pendingDriveEntryName = null
+                    viewModel.showMessage(res.message, isError = true)
+                }
             }
         }
     }
@@ -153,23 +210,57 @@ fun SettingsScreen(
         }.getOrDefault("v1.0.0")
     }
 
+    fun dispatchBtAction(key: String) {
+        when (key) {
+            "pick" -> {
+                BluetoothThermalPrinter.listPairedDevices(context)
+                    .onSuccess { list ->
+                        pairedPrinters = list
+                        showPrinterPicker = true
+                    }
+                    .onFailure { err ->
+                        viewModel.showMessage(err.message ?: "Gagal membaca perangkat Bluetooth.", isError = true)
+                    }
+            }
+            "test" -> {
+                testingPrint = true
+                val app = context.applicationContext as? BukuKasApp
+                val sample = buildTestReceipt(profile)
+                scope.launch {
+                    val result = if (app != null) {
+                        app.printReceipt(profile.printerAddress, sample, profile.autoCutPaper)
+                    } else {
+                        BluetoothThermalPrinter.printText(context, profile.printerAddress, sample, profile.autoCutPaper)
+                    }
+                    result
+                        .onSuccess { viewModel.showMessage("Tes cetak terkirim.") }
+                        .onFailure { err ->
+                            viewModel.showMessage(err.message ?: "Tes cetak gagal.", isError = true)
+                        }
+                    testingPrint = false
+                }
+            }
+        }
+    }
+
     val btPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            pendingBtAction?.invoke()
-        } else {
+        val actionKey = pendingBtActionKey
+        pendingBtActionKey = null
+        if (granted && actionKey != null) {
+            dispatchBtAction(actionKey)
+        } else if (!granted) {
             viewModel.showMessage("Izin Bluetooth diperlukan untuk mengakses printer.", isError = true)
         }
-        pendingBtAction = null
     }
 
-    fun withBtPermission(action: () -> Unit) {
+    fun requestBtAction(key: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !BluetoothThermalPrinter.hasPermission(context)) {
-            pendingBtAction = action
+            pendingBtActionKey = key
             btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
         } else {
-            action()
+            dispatchBtAction(key)
         }
     }
 
@@ -250,7 +341,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.take(80) },
                     label = { Text("Nama usaha") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
@@ -259,7 +350,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = address,
-                    onValueChange = { address = it },
+                    onValueChange = { address = it.take(200) },
                     label = { Text("Alamat") },
                     maxLines = 2,
                     shape = RoundedCornerShape(10.dp),
@@ -268,7 +359,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = { phone = it.take(30) },
                     label = { Text("No. telepon / WA usaha") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -278,7 +369,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = footer,
-                    onValueChange = { footer = it },
+                    onValueChange = { footer = it.take(200) },
                     label = { Text("Catatan kaki nota") },
                     maxLines = 2,
                     shape = RoundedCornerShape(10.dp),
@@ -344,7 +435,7 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.ledgerColors.hairline),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { editingService = svc },
+                        .clickable { editingServiceId = svc.id },
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -411,24 +502,43 @@ fun SettingsScreen(
                     label = { "${it}mm" },
                     onSelect = viewModel::setPaperWidth,
                 )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Potong kertas otomatis",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Aktifkan hanya untuk printer auto-cutter",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.ledgerColors.mutedText,
+                        )
+                    }
+                    Switch(
+                        checked = profile.autoCutPaper,
+                        onCheckedChange = viewModel::setAutoCutPaper,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.ledgerColors.mutedText,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            uncheckedBorderColor = MaterialTheme.ledgerColors.hairline,
+                        ),
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            withBtPermission {
-                                BluetoothThermalPrinter.listPairedDevices(context)
-                                    .onSuccess { list ->
-                                        pairedPrinters = list
-                                        showPrinterPicker = true
-                                    }
-                                    .onFailure { err ->
-                                        viewModel.showMessage(err.message ?: "Gagal membaca perangkat Bluetooth.", isError = true)
-                                    }
-                            }
-                        },
+                        onClick = { requestBtAction("pick") },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
@@ -437,20 +547,7 @@ fun SettingsScreen(
                         Text("Pilih")
                     }
                     OutlinedButton(
-                        onClick = {
-                            withBtPermission {
-                                testingPrint = true
-                                scope.launch {
-                                    val sample = buildTestReceipt(profile)
-                                    BluetoothThermalPrinter.printText(context, profile.printerAddress, sample)
-                                        .onSuccess { viewModel.showMessage("Tes cetak terkirim.") }
-                                        .onFailure { err ->
-                                            viewModel.showMessage(err.message ?: "Tes cetak gagal.", isError = true)
-                                        }
-                                    testingPrint = false
-                                }
-                            }
-                        },
+                        onClick = { requestBtAction("test") },
                         enabled = profile.printerAddress.isNotBlank() && !testingPrint,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -511,18 +608,19 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Simpan 7 snapshot terbaru di appDataFolder",
+                            text = "Simpan 7 snapshot harian terbaru di appDataFolder",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.ledgerColors.mutedText,
                         )
                     }
                     Switch(
                         checked = profile.driveSyncEnabled,
+                        enabled = !status.busy,
                         onCheckedChange = { enable ->
                             if (enable) {
-                                withDriveToken { token -> viewModel.syncNowToDrive(context, token) }
+                                requestDriveAction("sync")
                             } else {
-                                viewModel.disableDriveSync(context)
+                                viewModel.disableDriveSync()
                             }
                         },
                         colors = SwitchDefaults.colors(
@@ -541,7 +639,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { withDriveToken { token -> viewModel.syncNowToDrive(context, token) } },
+                        onClick = { requestDriveAction("sync") },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -551,7 +649,7 @@ fun SettingsScreen(
                         Text("Sync sekarang")
                     }
                     OutlinedButton(
-                        onClick = { withDriveToken { token -> viewModel.loadDriveBackups(token) } },
+                        onClick = { requestDriveAction("list") },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -563,13 +661,12 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
                 Spacer(Modifier.height(10.dp))
-                val todayStamp = LocalDate.now().toString()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { exportJsonLauncher.launch("buku-kas-$todayStamp.json") },
+                        onClick = { exportJsonLauncher.launch("buku-kas-${LocalDate.now()}.json") },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -579,7 +676,7 @@ fun SettingsScreen(
                         Text("JSON lokal")
                     }
                     OutlinedButton(
-                        onClick = { exportCsvLauncher.launch("laporan-kas-$todayStamp.csv") },
+                        onClick = { exportCsvLauncher.launch("laporan-kas-${LocalDate.now()}.csv") },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -595,7 +692,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { viewModel.shareBackupToCloud(context, ExportFormat.CSV) },
+                        onClick = { viewModel.shareBackupToCloud(ExportFormat.CSV) },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -603,15 +700,24 @@ fun SettingsScreen(
                         Text("Bagikan CSV")
                     }
                     OutlinedButton(
-                        onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onClick = { viewModel.shareBackupToCloud(ExportFormat.JSON) },
                         enabled = !status.busy,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Icon(AppIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Restore lokal")
+                        Text("Bagikan JSON")
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                    enabled = !status.busy,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(AppIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore lokal")
                 }
             }
         }
@@ -635,19 +741,19 @@ fun SettingsScreen(
             suggestedCategories = existingCategories,
             onDismiss = {
                 showAddService = false
-                editingService = null
+                editingServiceId = null
             },
             onSave = { svcName, categoryRaw, priceRaw ->
                 val err = viewModel.saveService(editingService, svcName, categoryRaw, priceRaw)
                 if (err == null) {
                     showAddService = false
-                    editingService = null
+                    editingServiceId = null
                 }
                 err
             },
             onRequestDelete = { target ->
-                editingService = null
-                deletingService = target
+                editingServiceId = null
+                deletingServiceId = target.id
             },
         )
     }
@@ -655,7 +761,7 @@ fun SettingsScreen(
     val deleteTarget = deletingService
     if (deleteTarget != null) {
         AlertDialog(
-            onDismissRequest = { deletingService = null },
+            onDismissRequest = { deletingServiceId = null },
             title = { Text("Hapus preset?") },
             text = {
                 Text("\"${deleteTarget.name}\" akan dihapus dari daftar preset. Transaksi lama tetap tersimpan aman.")
@@ -664,7 +770,7 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         viewModel.deleteService(deleteTarget)
-                        deletingService = null
+                        deletingServiceId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.ledgerColors.expense),
                     shape = RoundedCornerShape(10.dp),
@@ -673,13 +779,13 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingService = null }) { Text("Batal") }
+                TextButton(onClick = { deletingServiceId = null }) { Text("Batal") }
             },
         )
     }
 
     if (showTemplatePicker) {
-        var templateQuery by remember { mutableStateOf("") }
+        var templateQuery by rememberSaveable { mutableStateOf("") }
         val filteredTemplates = remember(templateQuery) {
             val q = templateQuery.trim().lowercase()
             if (q.isEmpty()) {
@@ -722,7 +828,7 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            pendingTemplate = tpl
+                                            pendingTemplateId = tpl.id
                                             showTemplatePicker = false
                                         }
                                         .padding(vertical = 12.dp),
@@ -754,7 +860,7 @@ fun SettingsScreen(
     val tpl = pendingTemplate
     if (tpl != null) {
         AlertDialog(
-            onDismissRequest = { pendingTemplate = null },
+            onDismissRequest = { pendingTemplateId = null },
             title = { Text("Muat template ${tpl.label}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -762,7 +868,7 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             viewModel.applyTemplate(tpl, replaceAll = false)
-                            pendingTemplate = null
+                            pendingTemplateId = null
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -772,7 +878,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = {
                             viewModel.applyTemplate(tpl, replaceAll = true)
-                            pendingTemplate = null
+                            pendingTemplateId = null
                         },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.ledgerColors.expense),
@@ -784,7 +890,7 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { pendingTemplate = null }) { Text("Batal") }
+                TextButton(onClick = { pendingTemplateId = null }) { Text("Batal") }
             },
         )
     }
@@ -853,16 +959,12 @@ fun SettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        withDriveToken { token ->
-                                            viewModel.downloadDriveBackupForRestore(token, entry)
-                                        }
-                                    }
+                                    .clickable { requestDriveAction("download", entry) }
                                     .padding(vertical = 10.dp),
                             ) {
                                 Text(entry.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                                 Text(
-                                    text = "${entry.createdTime.take(19).replace('T', ' ')} · ${entry.size} B",
+                                    text = "${Formatters.formatDriveTimestamp(entry.createdTime)} · ${Formatters.formatBytes(entry.size)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.ledgerColors.mutedText,
                                 )
@@ -966,10 +1068,11 @@ private fun ServiceFormDialog(
     onSave: (String, String, String) -> String?,
     onRequestDelete: (ServiceEntity) -> Unit,
 ) {
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var category by remember { mutableStateOf(existing?.category ?: "Jasa") }
-    var price by remember { mutableStateOf(existing?.priceRupiah?.toString().orEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val formKey = existing?.id ?: -1L
+    var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
+    var category by rememberSaveable(formKey) { mutableStateOf(existing?.category ?: "Jasa") }
+    var price by rememberSaveable(formKey) { mutableStateOf(existing?.priceRupiah?.toString().orEmpty()) }
+    var error by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -981,7 +1084,7 @@ private fun ServiceFormDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it; error = null },
+                    onValueChange = { name = it.take(100); error = null },
                     label = { Text("Nama item / layanan") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
@@ -989,7 +1092,7 @@ private fun ServiceFormDialog(
                 )
                 OutlinedTextField(
                     value = category,
-                    onValueChange = { category = it },
+                    onValueChange = { category = it.take(40) },
                     label = { Text("Kategori") },
                     placeholder = { Text("Jasa, Produk, Kiloan, dll") },
                     singleLine = true,
@@ -1008,7 +1111,7 @@ private fun ServiceFormDialog(
                             ),
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
-                                .clickable { category = cat },
+                                .selectable(selected = active, role = Role.Button, onClick = { category = cat }),
                         ) {
                             Text(
                                 text = cat,

@@ -3,6 +3,7 @@ package id.kas.buku.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,18 +40,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.kas.buku.data.PaymentMethod
 import id.kas.buku.data.ShopProfile
@@ -76,12 +85,29 @@ fun HistoryScreen(
 ) {
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val items by viewModel.transactions.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var selectedTx by remember { mutableStateOf<TransactionEntity?>(null) }
-    var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
-    var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
-    var receiptTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTodayIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var selectedTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var receiptTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val selectedTx = remember(items, selectedTxId) { selectedTxId?.let { id -> items.firstOrNull { it.id == id } } }
+    val editingTx = remember(items, editingTxId) { editingTxId?.let { id -> items.firstOrNull { it.id == id } } }
+    val deletingTx = remember(items, deletingTxId) { deletingTxId?.let { id -> items.firstOrNull { it.id == id } } }
+    val receiptTx = remember(items, receiptTxId) { receiptTxId?.let { id -> items.firstOrNull { it.id == id } } }
 
     val dayIncome = remember(items) {
         items.filter { it.type == TransactionType.INCOME }.sumOf { it.amountRupiah }
@@ -101,6 +127,31 @@ fun HistoryScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
+        }
+
+        if (errorMessage != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.ledgerColors.expenseContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.ledgerColors.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.ledgerColors.expense,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = viewModel::clearError) { Text("OK") }
+                    }
+                }
+            }
         }
 
         item {
@@ -123,13 +174,15 @@ fun HistoryScreen(
                     ) {
                         Text("Kemarin")
                     }
+                    val formattedDate = Formatters.formatFullDate(filter.date)
                     Text(
-                        text = Formatters.formatFullDate(filter.date),
+                        text = formattedDate,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { showDatePicker = true }
+                            .clickable(role = Role.Button) { showDatePicker = true }
+                            .semantics { contentDescription = "Pilih tanggal: $formattedDate" }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                     TextButton(
@@ -245,7 +298,7 @@ fun HistoryScreen(
             ) { tx ->
                 TransactionRow(
                     tx = tx,
-                    onClick = { selectedTx = tx },
+                    onClick = { selectedTxId = tx.id },
                 )
             }
         }
@@ -278,7 +331,7 @@ fun HistoryScreen(
     val activeTx = selectedTx
     if (activeTx != null) {
         AlertDialog(
-            onDismissRequest = { selectedTx = null },
+            onDismissRequest = { selectedTxId = null },
             title = { Text(activeTx.serviceNameSnapshot) },
             text = {
                 Column(
@@ -299,6 +352,7 @@ fun HistoryScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.ledgerColors.mutedText,
                     )
+                    activeTx.expenseCategory?.let { Text("Kategori: ${it.label}", style = MaterialTheme.typography.bodyMedium) }
                     activeTx.plateNumber?.let { Text("Ref/Plat: $it", style = MaterialTheme.typography.bodyMedium) }
                     activeTx.customerName?.let { Text("Pelanggan: $it", style = MaterialTheme.typography.bodyMedium) }
                     activeTx.customerPhone?.let { Text("WA: $it", style = MaterialTheme.typography.bodyMedium) }
@@ -308,8 +362,8 @@ fun HistoryScreen(
                     if (activeTx.type == TransactionType.INCOME) {
                         Button(
                             onClick = {
-                                receiptTx = activeTx
-                                selectedTx = null
+                                receiptTxId = activeTx.id
+                                selectedTxId = null
                             },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -321,8 +375,8 @@ fun HistoryScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            editingTx = activeTx
-                            selectedTx = null
+                            editingTxId = activeTx.id
+                            selectedTxId = null
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -333,8 +387,8 @@ fun HistoryScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            deletingTx = activeTx
-                            selectedTx = null
+                            deletingTxId = activeTx.id
+                            selectedTxId = null
                         },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -350,7 +404,7 @@ fun HistoryScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedTx = null }) { Text("Tutup") }
+                TextButton(onClick = { selectedTxId = null }) { Text("Tutup") }
             },
         )
     }
@@ -359,10 +413,10 @@ fun HistoryScreen(
     if (editTarget != null) {
         EditTransactionDialog(
             tx = editTarget,
-            onDismiss = { editingTx = null },
+            onDismiss = { editingTxId = null },
             onSave = { amount, label, method, ref, note ->
                 val error = viewModel.updateTransaction(editTarget, amount, label, method, ref, note)
-                if (error == null) editingTx = null
+                if (error == null) editingTxId = null
                 error
             },
         )
@@ -371,7 +425,7 @@ fun HistoryScreen(
     val deleteTarget = deletingTx
     if (deleteTarget != null) {
         AlertDialog(
-            onDismissRequest = { deletingTx = null },
+            onDismissRequest = { deletingTxId = null },
             title = { Text("Hapus transaksi?") },
             text = {
                 Text(
@@ -382,7 +436,7 @@ fun HistoryScreen(
                 Button(
                     onClick = {
                         viewModel.deleteTransaction(deleteTarget.id)
-                        deletingTx = null
+                        deletingTxId = null
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.ledgerColors.expense,
@@ -393,7 +447,7 @@ fun HistoryScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingTx = null }) { Text("Batal") }
+                TextButton(onClick = { deletingTxId = null }) { Text("Batal") }
             },
         )
     }
@@ -403,7 +457,7 @@ fun HistoryScreen(
         ReceiptDialog(
             transaction = previewTx,
             profile = shopProfile,
-            onDismiss = { receiptTx = null },
+            onDismiss = { receiptTxId = null },
         )
     }
 }
@@ -423,7 +477,7 @@ private fun FilterTag(
         ),
         modifier = Modifier
             .heightIn(min = 40.dp)
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.Button, onClick = onClick),
     ) {
         Text(
             text = label,
@@ -481,10 +535,11 @@ private fun TransactionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                val meta = remember(tx.id, tx.createdAtEpochMs, tx.paymentMethod, tx.plateNumber) {
+                val meta = remember(tx.id, tx.createdAtEpochMs, tx.paymentMethod, tx.plateNumber, tx.expenseCategory) {
                     buildList {
                         add(Formatters.formatTime(tx.createdAtEpochMs))
                         add(tx.paymentMethod.label)
+                        tx.expenseCategory?.let { add(it.label) }
                         tx.plateNumber?.let { add(it) }
                     }.joinToString(" · ")
                 }
@@ -515,12 +570,13 @@ private fun EditTransactionDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, PaymentMethod, String, String) -> String?,
 ) {
-    var label by remember { mutableStateOf(tx.serviceNameSnapshot) }
-    var amount by remember { mutableStateOf(tx.amountRupiah.toString()) }
-    var method by remember { mutableStateOf(tx.paymentMethod) }
-    var reference by remember { mutableStateOf(tx.plateNumber.orEmpty()) }
-    var note by remember { mutableStateOf(tx.note) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var label by rememberSaveable(tx.id) { mutableStateOf(tx.serviceNameSnapshot) }
+    var amount by rememberSaveable(tx.id) { mutableStateOf(tx.amountRupiah.toString()) }
+    var methodName by rememberSaveable(tx.id) { mutableStateOf(tx.paymentMethod.name) }
+    var reference by rememberSaveable(tx.id) { mutableStateOf(tx.plateNumber.orEmpty()) }
+    var note by rememberSaveable(tx.id) { mutableStateOf(tx.note) }
+    var error by rememberSaveable(tx.id) { mutableStateOf<String?>(null) }
+    val method = PaymentMethod.entries.firstOrNull { it.name == methodName } ?: PaymentMethod.TUNAI
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -532,7 +588,7 @@ private fun EditTransactionDialog(
             ) {
                 OutlinedTextField(
                     value = label,
-                    onValueChange = { label = it; error = null },
+                    onValueChange = { label = it.take(120); error = null },
                     label = { Text("Item") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
@@ -552,12 +608,12 @@ private fun EditTransactionDialog(
                     items = PaymentMethod.entries,
                     selected = method,
                     label = { it.label },
-                    onSelect = { method = it },
+                    onSelect = { methodName = it.name },
                 )
                 if (tx.type == TransactionType.INCOME) {
                     OutlinedTextField(
                         value = reference,
-                        onValueChange = { reference = it.uppercase() },
+                        onValueChange = { reference = it.uppercase().take(60) },
                         label = { Text("Kode / plat / meja") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
@@ -567,7 +623,7 @@ private fun EditTransactionDialog(
                 }
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it },
+                    onValueChange = { note = it.take(300) },
                     label = { Text("Catatan") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),

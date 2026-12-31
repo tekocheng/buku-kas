@@ -27,9 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,9 +39,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.kas.buku.ui.components.EmptyLedgerState
 import id.kas.buku.ui.components.LedgerCard
@@ -51,6 +58,7 @@ import id.kas.buku.ui.theme.tabular
 import id.kas.buku.ui.viewmodels.ReportViewModel
 import id.kas.buku.util.DailyPoint
 import id.kas.buku.util.Formatters
+import id.kas.buku.util.ReportAggregator
 import id.kas.buku.util.ReportPeriod
 import java.time.Instant
 import java.time.ZoneOffset
@@ -62,10 +70,23 @@ fun ReportScreen(
     modifier: Modifier = Modifier,
 ) {
     val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val today by viewModel.today.collectAsStateWithLifecycle()
+    val rangeNotice by viewModel.rangeNotice.collectAsStateWithLifecycle()
     val summary by viewModel.summary.collectAsStateWithLifecycle()
-    var showRangePicker by remember { mutableStateOf(false) }
+    var showRangePicker by rememberSaveable { mutableStateOf(false) }
 
-    val (resolvedStart, resolvedEnd) = filter.resolvedDates()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTodayIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val (resolvedStart, resolvedEnd) = filter.resolvedDates(today)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -96,28 +117,37 @@ fun ReportScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val rangeText = if (resolvedStart == resolvedEnd) {
-                    Formatters.formatFullDate(resolvedStart)
-                } else {
-                    "${Formatters.formatShortDate(resolvedStart)} – ${Formatters.formatFullDate(resolvedEnd)}"
-                }
-                Text(
-                    text = rangeText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.ledgerColors.mutedText,
-                )
-                if (filter.period == ReportPeriod.CUSTOM) {
-                    TextButton(
-                        onClick = { showRangePicker = true },
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Text("Ubah rentang")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val rangeText = if (resolvedStart == resolvedEnd) {
+                        Formatters.formatFullDate(resolvedStart)
+                    } else {
+                        "${Formatters.formatShortDate(resolvedStart)} – ${Formatters.formatFullDate(resolvedEnd)}"
                     }
+                    Text(
+                        text = rangeText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.mutedText,
+                    )
+                    if (filter.period == ReportPeriod.CUSTOM) {
+                        TextButton(
+                            onClick = { showRangePicker = true },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text("Ubah rentang")
+                        }
+                    }
+                }
+                if (rangeNotice != null) {
+                    Text(
+                        text = rangeNotice.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.expense,
+                    )
                 }
             }
         }
@@ -178,6 +208,29 @@ fun ReportScreen(
                             },
                         )
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.ledgerColors.hairline)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Saldo laci tunai",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.mutedText,
+                    )
+                    Text(
+                        text = Formatters.rupiah(summary.cashInDrawerRupiah),
+                        style = MaterialTheme.typography.titleSmall.tabular().copy(fontWeight = FontWeight.SemiBold),
+                        color = if (summary.cashInDrawerRupiah < 0L) {
+                            MaterialTheme.ledgerColors.expense
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
                 }
             }
         }
@@ -251,7 +304,7 @@ fun ReportScreen(
         if (summary.topServices.isNotEmpty()) {
             item {
                 LedgerCard {
-                    SectionLabel("Item terlaris")
+                    SectionLabel("Item terlaris (maks. 6)")
                     Spacer(Modifier.height(10.dp))
                     summary.topServices.forEachIndexed { idx, svc ->
                         if (idx > 0) {
@@ -372,7 +425,7 @@ fun ReportScreen(
                 state = state,
                 title = {
                     Text(
-                        text = "Pilih rentang tanggal",
+                        text = "Pilih rentang tanggal (maks. 366 hari)",
                         modifier = Modifier.padding(16.dp),
                     )
                 },
@@ -405,17 +458,34 @@ private fun DailyBarsChart(points: List<DailyPoint>) {
     val incomeColor = MaterialTheme.ledgerColors.income
     val expenseColor = MaterialTheme.ledgerColors.expense
     val baselineColor = MaterialTheme.ledgerColors.hairline
-    val maxVal = points.maxOfOrNull { maxOf(it.incomeRupiah, it.expenseRupiah) }?.coerceAtLeast(1L) ?: 1L
+    val chartPoints = remember(points) { ReportAggregator.bucketDailyPoints(points, maxBars = 45) }
+    val maxVal = chartPoints.maxOfOrNull { maxOf(it.incomeRupiah, it.expenseRupiah) }?.coerceAtLeast(1L) ?: 1L
+    val maxIncome = chartPoints.maxOfOrNull { it.incomeRupiah } ?: 0L
+    val maxExpense = chartPoints.maxOfOrNull { it.expenseRupiah } ?: 0L
+    val startLabel = Formatters.formatShortDate(points.first().date)
+    val endLabel = Formatters.formatShortDate(points.last().date)
+    val chartDescription = "Grafik arus kas $startLabel sampai $endLabel. " +
+        "Pemasukan tertinggi ${Formatters.rupiah(maxIncome)}, pengeluaran tertinggi ${Formatters.rupiah(maxExpense)}."
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = if (points.size > chartPoints.size) {
+                "Maks ${Formatters.compactRupiah(maxVal)} (dikelompokkan)"
+            } else {
+                "Maks ${Formatters.compactRupiah(maxVal)}"
+            },
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = MaterialTheme.ledgerColors.mutedText,
+        )
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(128.dp),
+                .height(128.dp)
+                .semantics { contentDescription = chartDescription },
         ) {
-            val count = points.size.coerceAtLeast(1)
+            val count = chartPoints.size.coerceAtLeast(1)
             val slotWidth = size.width / count
-            val barWidth = (slotWidth * 0.32f).coerceIn(3f, 22f)
+            val barWidth = (slotWidth * 0.36f).coerceIn(1.5f, 22f)
             val gap = (barWidth * 0.25f).coerceIn(1f, 6f)
             val chartHeight = size.height - 2f
 
@@ -426,7 +496,7 @@ private fun DailyBarsChart(points: List<DailyPoint>) {
                 strokeWidth = 2f,
             )
 
-            points.forEachIndexed { idx, p ->
+            chartPoints.forEachIndexed { idx, p ->
                 val centerX = slotWidth * idx + slotWidth / 2f
                 val incH = (p.incomeRupiah.toFloat() / maxVal.toFloat()) * (chartHeight - 4f)
                 val expH = (p.expenseRupiah.toFloat() / maxVal.toFloat()) * (chartHeight - 4f)
@@ -450,10 +520,10 @@ private fun DailyBarsChart(points: List<DailyPoint>) {
             }
         }
 
-        val labelIndices = if (points.size <= 5) {
-            points.indices.toList()
+        val labelIndices = if (chartPoints.size <= 5) {
+            chartPoints.indices.toList()
         } else {
-            (0 until 5).map { i -> i * (points.size - 1) / 4 }.distinct()
+            (0 until 5).map { i -> i * (chartPoints.size - 1) / 4 }.distinct()
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -461,7 +531,7 @@ private fun DailyBarsChart(points: List<DailyPoint>) {
         ) {
             labelIndices.forEach { i ->
                 Text(
-                    text = Formatters.formatShortDate(points[i].date),
+                    text = Formatters.formatShortDate(chartPoints[i].date),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.ledgerColors.mutedText,
                 )

@@ -66,9 +66,10 @@ interface TransactionDao {
     fun observeTotalsInRange(startMs: Long, endMs: Long): Flow<PeriodTotals>
 
     @Query(
-        "SELECT DISTINCT plateNumber FROM transactions " +
+        "SELECT plateNumber FROM transactions " +
             "WHERE plateNumber IS NOT NULL AND plateNumber != '' " +
-            "ORDER BY createdAtEpochMs DESC LIMIT 200",
+            "GROUP BY plateNumber " +
+            "ORDER BY MAX(createdAtEpochMs) DESC LIMIT 200",
     )
     fun observeRecentPlates(): Flow<List<String>>
 

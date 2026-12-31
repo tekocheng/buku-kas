@@ -12,11 +12,48 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.time.LocalDate
+import java.io.InputStream
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 const val BACKUP_SCHEMA_VERSION = 1
+const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
+const val MAX_TX_AMOUNT_RUPIAH = 999_999_999_999L
+private const val ONE_HOUR_MS = 60L * 60L * 1000L
+private const val ONE_YEAR_MS = 365L * 24L * 60L * 60L * 1000L
+
+internal fun readUtf8Bounded(
+    stream: InputStream,
+    maxBytes: Int = MAX_BACKUP_BYTES,
+    label: String = "File backup",
+): String {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val read = stream.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+            throw IllegalArgumentException("$label terlalu besar (maks ${maxBytes / (1024 * 1024)} MB).")
+        }
+        out.write(buffer, 0, read)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+@Serializable
+data class BackupShopProfileDto(
+    val shopName: String,
+    val address: String = "",
+    val phone: String = "",
+    val receiptFooter: String = "",
+    val paperWidthMm: Int = 58,
+)
 
 @Serializable
 data class BackupPayload(
@@ -24,6 +61,7 @@ data class BackupPayload(
     val exportedAtEpochMs: Long,
     val services: List<BackupServiceDto>,
     val transactions: List<BackupTransactionDto>,
+    val shopProfile: BackupShopProfileDto? = null,
 )
 
 @Serializable
@@ -63,6 +101,7 @@ data class BackupPreview(
     val label: String,
     val serviceCount: Int,
     val transactionCount: Int,
+    val fromDrive: Boolean = false,
 )
 
 enum class RestoreMode {
@@ -86,8 +125,18 @@ object BackupCodec {
         services: List<ServiceEntity>,
         transactions: List<TransactionEntity>,
         exportedAtEpochMs: Long = System.currentTimeMillis(),
+        shopProfile: ShopProfile? = null,
     ): String {
         val serviceUuidById = services.associate { it.id to it.exportUuid }
+        val profileDto = shopProfile?.let {
+            BackupShopProfileDto(
+                shopName = it.shopName,
+                address = it.address,
+                phone = it.phone,
+                receiptFooter = it.receiptFooter,
+                paperWidthMm = if (it.paperWidthMm >= 80) 80 else 58,
+            )
+        }
         val payload = BackupPayload(
             schemaVersion = BACKUP_SCHEMA_VERSION,
             exportedAtEpochMs = exportedAtEpochMs,
@@ -117,11 +166,15 @@ object BackupCodec {
                     createdAtEpochMs = it.createdAtEpochMs,
                 )
             },
+            shopProfile = profileDto,
         )
         return json.encodeToString(payload)
     }
 
-    fun decodeAndValidate(rawJson: String): BackupPayload {
+    fun decodeAndValidate(
+        rawJson: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): BackupPayload {
         val payload = try {
             json.decodeFromString<BackupPayload>(rawJson)
         } catch (_: Exception) {
@@ -134,16 +187,23 @@ object BackupCodec {
             )
         }
 
+        payload.shopProfile?.let { sp ->
+            require(sp.shopName.isNotBlank()) { "Nama usaha di profil backup tidak boleh kosong." }
+        }
+
         val seenServiceUuids = HashSet<String>()
         for (svc in payload.services) {
             require(svc.exportUuid.isNotBlank()) { "UUID preset tidak boleh kosong." }
             require(seenServiceUuids.add(svc.exportUuid)) { "Ditemukan duplikat UUID preset di file backup." }
             require(svc.name.isNotBlank()) { "Nama preset tidak boleh kosong." }
             require(svc.category.isNotBlank()) { "Kategori preset tidak boleh kosong." }
-            require(svc.priceRupiah >= 0L) { "Harga preset tidak valid." }
+            require(svc.priceRupiah in 0L..MAX_TX_AMOUNT_RUPIAH) { "Harga preset tidak valid." }
         }
 
         val seenTxUuids = HashSet<String>()
+        var incomeSum = 0L
+        var expenseSum = 0L
+        val maxFutureMs = nowMs + ONE_YEAR_MS
         for (tx in payload.transactions) {
             require(tx.exportUuid.isNotBlank()) { "UUID transaksi tidak boleh kosong." }
             require(seenTxUuids.add(tx.exportUuid)) { "Ditemukan duplikat UUID transaksi di file backup." }
@@ -153,12 +213,26 @@ object BackupCodec {
             require(PaymentMethod.entries.any { it.name == tx.paymentMethod }) {
                 "Metode bayar tidak dikenal: ${tx.paymentMethod}"
             }
-            require(tx.amountRupiah > 0L) { "Nominal transaksi harus lebih dari 0." }
-            require(tx.createdAtEpochMs > 0L) { "Waktu transaksi tidak valid." }
+            require(tx.amountRupiah in 1L..MAX_TX_AMOUNT_RUPIAH) { "Nominal transaksi tidak valid." }
+            require(tx.createdAtEpochMs in 1L..maxFutureMs) { "Waktu transaksi tidak valid." }
             require(tx.serviceNameSnapshot.isNotBlank()) { "Nama item transaksi tidak boleh kosong." }
-            if (tx.expenseCategory != null) {
-                require(ExpenseCategory.fromBackupCode(tx.expenseCategory) != null) {
-                    "Kategori pengeluaran tidak dikenal: ${tx.expenseCategory}"
+            if (tx.type == TransactionType.INCOME.name) {
+                require(tx.expenseCategory == null) { "Pemasukan tidak boleh memiliki kategori pengeluaran." }
+                incomeSum = try {
+                    Math.addExact(incomeSum, tx.amountRupiah)
+                } catch (_: ArithmeticException) {
+                    throw IllegalArgumentException("Total nominal pemasukan melampaui batas.")
+                }
+            } else {
+                if (tx.expenseCategory != null) {
+                    require(ExpenseCategory.fromBackupCode(tx.expenseCategory) != null) {
+                        "Kategori pengeluaran tidak dikenal: ${tx.expenseCategory}"
+                    }
+                }
+                expenseSum = try {
+                    Math.addExact(expenseSum, tx.amountRupiah)
+                } catch (_: ArithmeticException) {
+                    throw IllegalArgumentException("Total nominal pengeluaran melampaui batas.")
                 }
             }
         }
@@ -196,11 +270,14 @@ object BackupCodec {
 class BackupStorage(
     private val context: Context,
     private val database: AppDatabase,
+    private val shopPrefs: ShopPrefs? = null,
 ) {
+    private val stampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
+
     suspend fun exportJson(uri: Uri): Int = withContext(Dispatchers.IO) {
         val services = database.serviceDao().getAll()
         val transactions = database.transactionDao().getAllOrdered()
-        writeUtf8(uri, BackupCodec.encodeJson(services, transactions))
+        writeUtf8(uri, BackupCodec.encodeJson(services, transactions, shopProfile = shopPrefs?.profile?.value))
         transactions.size
     }
 
@@ -214,14 +291,21 @@ class BackupStorage(
         val services = database.serviceDao().getAll()
         val transactions = database.transactionDao().getAllOrdered()
         val content = when (format) {
-            ExportFormat.JSON -> BackupCodec.encodeJson(services, transactions)
+            ExportFormat.JSON -> BackupCodec.encodeJson(services, transactions, shopProfile = shopPrefs?.profile?.value)
             ExportFormat.CSV -> BackupCodec.encodeCsv(transactions)
         }
+        val nowMs = System.currentTimeMillis()
         val exportDir = File(context.cacheDir, "exports").apply {
-            if (exists()) listFiles()?.forEach { it.delete() } else mkdirs()
+            if (exists()) {
+                // Only prune stale exports so an in-flight share target can finish reading its URI.
+                listFiles()?.filter { nowMs - it.lastModified() > ONE_HOUR_MS }?.forEach { it.delete() }
+            } else {
+                mkdirs()
+            }
         }
         val prefix = if (format == ExportFormat.JSON) "buku-kas" else "laporan-kas"
-        val file = File(exportDir, "$prefix-${LocalDate.now()}.${format.extension}")
+        val stamp = LocalDateTime.now().format(stampFormatter)
+        val file = File(exportDir, "$prefix-$stamp.${format.extension}")
         file.writeText(content, Charsets.UTF_8)
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -240,7 +324,12 @@ class BackupStorage(
         inspectJsonString(raw = raw, label = "File lokal", uri = uri)
     }
 
-    fun inspectJsonString(raw: String, label: String, uri: Uri? = null): BackupPreview {
+    fun inspectJsonString(
+        raw: String,
+        label: String,
+        uri: Uri? = null,
+        fromDrive: Boolean = false,
+    ): BackupPreview {
         val payload = BackupCodec.decodeAndValidate(raw)
         return BackupPreview(
             uri = uri,
@@ -248,6 +337,7 @@ class BackupStorage(
             label = label,
             serviceCount = payload.services.size,
             transactionCount = payload.transactions.size,
+            fromDrive = fromDrive,
         )
     }
 
@@ -264,7 +354,7 @@ class BackupStorage(
     suspend fun importJsonString(raw: String, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
         val payload = BackupCodec.decodeAndValidate(raw)
 
-        database.withTransaction {
+        val result = database.withTransaction {
             val serviceDao = database.serviceDao()
             val txDao = database.transactionDao()
 
@@ -278,8 +368,8 @@ class BackupStorage(
             for (dto in payload.services) {
                 val entity = ServiceEntity(
                     exportUuid = dto.exportUuid,
-                    name = dto.name.trim(),
-                    category = Formatters.normalizeCategory(dto.category),
+                    name = dto.name.trim().take(100),
+                    category = Formatters.normalizeCategory(dto.category).take(40),
                     priceRupiah = dto.priceRupiah,
                     active = dto.active,
                     sortOrder = dto.sortOrder,
@@ -303,12 +393,12 @@ class BackupStorage(
                     amountRupiah = dto.amountRupiah,
                     paymentMethod = PaymentMethod.valueOf(dto.paymentMethod),
                     serviceId = resolvedServiceId,
-                    serviceNameSnapshot = dto.serviceNameSnapshot.trim(),
-                    plateNumber = Formatters.normalizeReference(dto.plateNumber),
-                    customerName = dto.customerName?.trim()?.takeIf { it.isNotEmpty() },
-                    customerPhone = dto.customerPhone?.trim()?.takeIf { it.isNotEmpty() },
+                    serviceNameSnapshot = dto.serviceNameSnapshot.trim().take(120),
+                    plateNumber = Formatters.normalizeReference(dto.plateNumber)?.take(60),
+                    customerName = dto.customerName?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
+                    customerPhone = dto.customerPhone?.trim()?.take(24)?.takeIf { it.isNotEmpty() },
                     expenseCategory = dto.expenseCategory?.let(ExpenseCategory::fromBackupCode),
-                    note = dto.note.trim(),
+                    note = dto.note.trim().take(300),
                     createdAtEpochMs = dto.createdAtEpochMs,
                 )
             }
@@ -316,6 +406,21 @@ class BackupStorage(
             val txInserted = txDao.insertAllIgnore(txEntities).count { it != -1L }
             RestoreResult(servicesInserted = servicesInserted, transactionsInserted = txInserted)
         }
+
+        if (mode == RestoreMode.REPLACE && payload.shopProfile != null) {
+            val sp = payload.shopProfile
+            shopPrefs?.update {
+                it.copy(
+                    shopName = sp.shopName.trim().take(80).ifEmpty { "Buku Kas" },
+                    address = sp.address.trim().take(200),
+                    phone = sp.phone.trim().take(30),
+                    receiptFooter = sp.receiptFooter.trim().take(200),
+                    paperWidthMm = if (sp.paperWidthMm >= 80) 80 else 58,
+                )
+            }
+        }
+
+        result
     }
 
     private fun writeUtf8(uri: Uri, content: String) {
@@ -327,6 +432,6 @@ class BackupStorage(
     private fun readUtf8(uri: Uri): String {
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Gagal membaca file backup.")
-        return stream.use { it.bufferedReader(Charsets.UTF_8).readText() }
+        return stream.use { readUtf8Bounded(it, label = "File backup") }
     }
 }

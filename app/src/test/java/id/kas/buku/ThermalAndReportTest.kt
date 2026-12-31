@@ -45,13 +45,38 @@ class ThermalAndReportTest {
     }
 
     @Test
-    fun escPosEncoderEmitsInitAsciiAndCutBytes() {
-        val bytes = EscPosEncoder.encodeText("Buku Kas — Usaha • OK")
-        assertEquals(0x1B.toByte(), bytes[0])
-        assertEquals(0x40.toByte(), bytes[1])
-        val body = bytes.copyOfRange(5, bytes.size - 8).toString(Charsets.US_ASCII)
-        assertTrue(body.contains("Buku Kas - Usaha * OK"))
-        assertTrue(bytes.takeLast(4) == listOf<Byte>(0x1D, 0x56, 0x41, 0x10))
+    fun receiptWrapsLongItemsAndLabelsExpenseReceipts() {
+        val tx = TransactionEntity(
+            id = 7L,
+            exportUuid = "tx-7",
+            type = TransactionType.EXPENSE,
+            amountRupiah = 50_000L,
+            paymentMethod = PaymentMethod.TUNAI,
+            serviceNameSnapshot = "Pembelian Detergen Konsentrat Kemasan Jerigen Besar",
+            expenseCategory = ExpenseCategory.BAHAN_OPERASIONAL,
+            createdAtEpochMs = ZonedDateTime.of(2026, 12, 30, 10, 15, 0, 0, ZoneId.of("Asia/Makassar"))
+                .toInstant().toEpochMilli(),
+        )
+        val receipt = Formatters.buildReceiptText(tx, ShopProfile(paperWidthMm = 58), zoneId = ZoneId.of("Asia/Makassar"))
+        assertTrue(receipt.contains("BUKTI PENGELUARAN"))
+        assertTrue(receipt.contains("Bahan & stok"))
+        assertTrue(receipt.contains("Jerigen Besar"))
+        assertTrue(receipt.lines().all { it.length <= 32 })
+    }
+
+    @Test
+    fun escPosEncoderEmitsInitAsciiAndOptionalCutBytes() {
+        val withoutCut = EscPosEncoder.encodeText("Buku Kas — Usaha • OK", cutPaper = false)
+        assertEquals(0x1B.toByte(), withoutCut[0])
+        assertEquals(0x40.toByte(), withoutCut[1])
+        val bodyNoCut = withoutCut.copyOfRange(5, withoutCut.size - 4).toString(Charsets.US_ASCII)
+        assertTrue(bodyNoCut.contains("Buku Kas - Usaha * OK"))
+        assertEquals(listOf<Byte>(0x1B, 0x64, 0x04), withoutCut.takeLast(3))
+
+        val withCut = EscPosEncoder.encodeText("Buku Kas — Usaha • OK", cutPaper = true)
+        val bodyCut = withCut.copyOfRange(5, withCut.size - 8).toString(Charsets.US_ASCII)
+        assertTrue(bodyCut.contains("Buku Kas - Usaha * OK"))
+        assertEquals(listOf<Byte>(0x1D, 0x56, 0x41, 0x10), withCut.takeLast(4))
     }
 
     @Test
@@ -61,12 +86,13 @@ class ThermalAndReportTest {
         assertEquals(0L, summary.incomeRupiah)
         assertEquals(0L, summary.expenseRupiah)
         assertEquals(0L, summary.netProfitRupiah)
+        assertEquals(0L, summary.cashInDrawerRupiah)
         assertEquals(PaymentMethod.entries.size, summary.paymentTotals.size)
         assertTrue(summary.paymentTotals.all { it.totalRupiah == 0L && it.count == 0 && it.percentOfIncome == 0 })
     }
 
     @Test
-    fun reportAggregatorComputesPercentagesAndGroupsNormalizedReferences() {
+    fun reportAggregatorComputesPercentagesCashDrawerAndGroupsNormalizedReferences() {
         val zone = ZoneId.of("Asia/Makassar")
         val d1 = ZonedDateTime.of(2026, 12, 29, 23, 30, 0, 0, zone).toInstant().toEpochMilli()
         val d2 = ZonedDateTime.of(2026, 12, 30, 0, 30, 0, 0, zone).toInstant().toEpochMilli()
@@ -115,6 +141,7 @@ class ThermalAndReportTest {
         assertEquals(165_000L, summary.incomeRupiah)
         assertEquals(20_000L, summary.expenseRupiah)
         assertEquals(145_000L, summary.netProfitRupiah)
+        assertEquals(5_000L, summary.cashInDrawerRupiah)
         assertEquals(15, summary.paymentTotals.first { it.method == PaymentMethod.TUNAI }.percentOfIncome)
         assertEquals(85, summary.paymentTotals.first { it.method == PaymentMethod.QRIS }.percentOfIncome)
         assertEquals(0, summary.paymentTotals.first { it.method == PaymentMethod.TRANSFER }.percentOfIncome)
@@ -125,5 +152,14 @@ class ThermalAndReportTest {
         assertEquals(2, ref.visits)
         assertEquals(165_000L, ref.totalSpentRupiah)
         assertEquals("Andi", ref.customerName)
+    }
+
+    @Test
+    fun reportAggregatorCapsRangeAndBucketsDailyPoints() {
+        val start = LocalDate.of(2025, 1, 1)
+        val summary = ReportAggregator.summarize(emptyList(), start, start.plusYears(3), ZoneId.of("Asia/Makassar"))
+        assertEquals(ReportAggregator.MAX_CUSTOM_RANGE_DAYS.toInt(), summary.dailyPoints.size)
+        val bucketed = ReportAggregator.bucketDailyPoints(summary.dailyPoints, maxBars = 45)
+        assertTrue(bucketed.size <= 45)
     }
 }

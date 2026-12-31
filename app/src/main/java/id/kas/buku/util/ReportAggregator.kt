@@ -43,12 +43,30 @@ data class ReportSummary(
     val topServices: List<ServiceRank>,
     val dailyPoints: List<DailyPoint>,
     val referenceSummaries: List<ReferenceSummary>,
+    val cashIncomeRupiah: Long = 0L,
+    val cashExpenseRupiah: Long = 0L,
 ) {
     val netProfitRupiah: Long get() = incomeRupiah - expenseRupiah
+    val cashInDrawerRupiah: Long get() = cashIncomeRupiah - cashExpenseRupiah
 }
 
 // shortcut: aggregates range rows in memory (fast for <=20k tx/range); switch to SQL GROUP BY for multi-year scans.
 object ReportAggregator {
+    const val MAX_CUSTOM_RANGE_DAYS = 366L
+
+    fun bucketDailyPoints(points: List<DailyPoint>, maxBars: Int = 45): List<DailyPoint> {
+        val safeMax = maxBars.coerceAtLeast(1)
+        if (points.size <= safeMax) return points
+        val bucketSize = (points.size + safeMax - 1) / safeMax
+        return points.chunked(bucketSize).map { chunk ->
+            DailyPoint(
+                date = chunk.first().date,
+                incomeRupiah = chunk.sumOf { it.incomeRupiah },
+                expenseRupiah = chunk.sumOf { it.expenseRupiah },
+            )
+        }
+    }
+
     fun summarize(
         transactions: List<TransactionEntity>,
         rangeStart: LocalDate,
@@ -57,6 +75,8 @@ object ReportAggregator {
     ): ReportSummary {
         var income = 0L
         var expense = 0L
+        var cashIncome = 0L
+        var cashExpense = 0L
         var incomeCount = 0
         var expenseCount = 0
 
@@ -71,6 +91,7 @@ object ReportAggregator {
             if (tx.type == TransactionType.INCOME) {
                 income += tx.amountRupiah
                 incomeCount++
+                if (tx.paymentMethod == PaymentMethod.TUNAI) cashIncome += tx.amountRupiah
                 byMethod[tx.paymentMethod]?.add(tx.amountRupiah)
                 val prevSvc = byService[tx.serviceNameSnapshot] ?: (0 to 0L)
                 byService[tx.serviceNameSnapshot] = (prevSvc.first + 1) to (prevSvc.second + tx.amountRupiah)
@@ -92,6 +113,7 @@ object ReportAggregator {
             } else {
                 expense += tx.amountRupiah
                 expenseCount++
+                if (tx.paymentMethod == PaymentMethod.TUNAI) cashExpense += tx.amountRupiah
                 byDate[day] = prevDay.first to (prevDay.second + tx.amountRupiah)
             }
         }
@@ -112,7 +134,9 @@ object ReportAggregator {
             .sortedWith(compareByDescending<ServiceRank> { it.count }.thenByDescending { it.totalRupiah })
             .take(6)
 
-        val safeEnd = if (rangeEndInclusive.isBefore(rangeStart)) rangeStart else rangeEndInclusive
+        val rawEnd = if (rangeEndInclusive.isBefore(rangeStart)) rangeStart else rangeEndInclusive
+        val maxAllowedEnd = rangeStart.plusDays(MAX_CUSTOM_RANGE_DAYS - 1L)
+        val safeEnd = if (rawEnd.isAfter(maxAllowedEnd)) maxAllowedEnd else rawEnd
         val dayPoints = buildList {
             var cursor = rangeStart
             while (!cursor.isAfter(safeEnd)) {
@@ -134,6 +158,8 @@ object ReportAggregator {
             topServices = topServices,
             dailyPoints = dayPoints,
             referenceSummaries = refs,
+            cashIncomeRupiah = cashIncome,
+            cashExpenseRupiah = cashExpense,
         )
     }
 }

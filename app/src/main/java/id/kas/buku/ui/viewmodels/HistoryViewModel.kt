@@ -8,6 +8,7 @@ import id.kas.buku.data.TransactionEntity
 import id.kas.buku.data.TransactionType
 import id.kas.buku.util.DateRanges
 import id.kas.buku.util.Formatters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,8 +35,16 @@ class HistoryViewModel(
     private val transactionDao: TransactionDao,
     private val onDataChanged: () -> Unit = {},
 ) : ViewModel() {
-    private val _filter = MutableStateFlow(HistoryFilter())
+    private var lastKnownToday: LocalDate = LocalDate.now()
+
+    private val _filter = MutableStateFlow(HistoryFilter(date = lastKnownToday))
     val filter: StateFlow<HistoryFilter> = _filter.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    @Volatile
+    private var isMutating = false
 
     val transactions: StateFlow<List<TransactionEntity>> = _filter
         .flatMapLatest { f ->
@@ -51,12 +60,26 @@ class HistoryViewModel(
                         q.isEmpty() ||
                             tx.plateNumber.orEmpty().lowercase().contains(q) ||
                             tx.serviceNameSnapshot.lowercase().contains(q) ||
-                            tx.customerName.orEmpty().lowercase().contains(q)
+                            tx.customerName.orEmpty().lowercase().contains(q) ||
+                            tx.expenseCategory?.label.orEmpty().lowercase().contains(q)
                         )
             }
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun refreshTodayIfNeeded() {
+        val now = LocalDate.now()
+        if (now != lastKnownToday) {
+            val previousToday = lastKnownToday
+            lastKnownToday = now
+            _filter.update { if (it.date == previousToday) it.copy(date = now) else it }
+        }
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
+    }
 
     fun shiftDate(days: Long) {
         _filter.update { it.copy(date = it.date.plusDays(days)) }
@@ -75,7 +98,7 @@ class HistoryViewModel(
     }
 
     fun setQuery(query: String) {
-        _filter.update { it.copy(query = query) }
+        _filter.update { it.copy(query = query.take(80)) }
     }
 
     fun updateTransaction(
@@ -86,29 +109,53 @@ class HistoryViewModel(
         referenceRaw: String,
         note: String,
     ): String? {
+        if (isMutating) return "Sedang memproses perubahan sebelumnya."
         val amount = Formatters.parseRupiahDigits(amountRaw) ?: return "Nominal tidak valid."
         if (amount <= 0L) return "Nominal harus lebih dari Rp 0."
-        val cleanedLabel = label.trim()
+        val cleanedLabel = label.trim().take(120)
         if (cleanedLabel.isEmpty()) return "Nama item wajib diisi."
 
         val updated = original.copy(
             amountRupiah = amount,
             serviceNameSnapshot = cleanedLabel,
             paymentMethod = method,
-            plateNumber = if (original.type == TransactionType.INCOME) Formatters.normalizeReference(referenceRaw) else null,
-            note = note.trim(),
+            plateNumber = if (original.type == TransactionType.INCOME) {
+                Formatters.normalizeReference(referenceRaw)?.take(60)
+            } else {
+                null
+            },
+            note = note.trim().take(300),
         )
+        isMutating = true
         viewModelScope.launch {
-            transactionDao.update(updated)
-            onDataChanged()
+            try {
+                transactionDao.update(updated)
+                onDataChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Gagal memperbarui transaksi."
+            } finally {
+                isMutating = false
+            }
         }
         return null
     }
 
     fun deleteTransaction(id: Long) {
+        if (isMutating) return
+        isMutating = true
         viewModelScope.launch {
-            transactionDao.deleteById(id)
-            onDataChanged()
+            try {
+                transactionDao.deleteById(id)
+                onDataChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Gagal menghapus transaksi."
+            } finally {
+                isMutating = false
+            }
         }
     }
 }

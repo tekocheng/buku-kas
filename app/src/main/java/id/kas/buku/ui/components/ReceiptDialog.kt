@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import id.kas.buku.BukuKasApp
 import id.kas.buku.data.ShopProfile
 import id.kas.buku.data.TransactionEntity
 import id.kas.buku.ui.icons.AppIcons
@@ -68,12 +69,22 @@ fun ReceiptDialog(
         printing = true
         feedback = null
         isError = false
+        val app = context.applicationContext as? BukuKasApp
         scope.launch {
-            val result = BluetoothThermalPrinter.printText(
-                context = context,
-                printerAddress = profile.printerAddress,
-                receiptText = receiptText,
-            )
+            val result = if (app != null) {
+                app.printReceipt(
+                    printerAddress = profile.printerAddress,
+                    receiptText = receiptText,
+                    cutPaper = profile.autoCutPaper,
+                )
+            } else {
+                BluetoothThermalPrinter.printText(
+                    context = context,
+                    printerAddress = profile.printerAddress,
+                    receiptText = receiptText,
+                    cutPaper = profile.autoCutPaper,
+                )
+            }
             printing = false
             result.onSuccess {
                 feedback = "Nota dikirim ke printer."

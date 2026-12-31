@@ -3,6 +3,7 @@ package id.kas.buku.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,8 +98,9 @@ fun CashierScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var showExpenseDialog by remember { mutableStateOf(false) }
+    var showExpenseDialog by rememberSaveable { mutableStateOf(false) }
     var expandCustomer by rememberSaveable { mutableStateOf(false) }
+    val hasCustomerInfo = ui.customerName.isNotBlank() || ui.customerPhone.isNotBlank() || ui.note.isNotBlank()
 
     val categories = remember(services) {
         listOf<String?>(null) + services.map { it.category }.distinct()
@@ -424,7 +426,11 @@ fun CashierScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (expandCustomer) "Sembunyikan info pelanggan" else "Tambah info pelanggan & catatan",
+                            text = when {
+                                expandCustomer -> "Sembunyikan info pelanggan"
+                                hasCustomerInfo -> "Info pelanggan & catatan (terisi)"
+                                else -> "Tambah info pelanggan & catatan"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -479,6 +485,7 @@ fun CashierScreen(
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = viewModel::saveIncome,
+                        enabled = !ui.isSaving,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -487,7 +494,7 @@ fun CashierScreen(
                         Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Simpan pemasukan",
+                            text = if (ui.isSaving) "Menyimpan..." else "Simpan pemasukan",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         )
                     }
@@ -540,16 +547,18 @@ fun CashierScreen(
                         }
                         TextButton(
                             onClick = viewModel::clearSelection,
+                            enabled = !ui.isSaving,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                         ) {
                             Text("Batal")
                         }
                         Button(
                             onClick = viewModel::saveIncome,
+                            enabled = !ui.isSaving,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.heightIn(min = 44.dp),
                         ) {
-                            Text("Simpan")
+                            Text(if (ui.isSaving) "..." else "Simpan")
                         }
                     }
                 }
@@ -589,7 +598,7 @@ private fun ServicePresetTile(
         modifier = modifier
             .heightIn(min = 66.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+            .selectable(selected = selected, role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -620,7 +629,7 @@ private fun ServicePresetTile(
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = AppIcons.Check,
-                        contentDescription = "Dipilih",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp),
                     )
@@ -642,11 +651,13 @@ private fun ExpenseDialog(
     onDismiss: () -> Unit,
     onSave: (ExpenseCategory, String, String, PaymentMethod) -> String?,
 ) {
-    var category by remember { mutableStateOf(ExpenseCategory.BAHAN_OPERASIONAL) }
-    var amountText by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf(PaymentMethod.TUNAI) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var categoryName by rememberSaveable { mutableStateOf(ExpenseCategory.BAHAN_OPERASIONAL.name) }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var desc by rememberSaveable { mutableStateOf("") }
+    var methodName by rememberSaveable { mutableStateOf(PaymentMethod.TUNAI.name) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val category = ExpenseCategory.entries.firstOrNull { it.name == categoryName } ?: ExpenseCategory.BAHAN_OPERASIONAL
+    val method = PaymentMethod.entries.firstOrNull { it.name == methodName } ?: PaymentMethod.TUNAI
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -668,7 +679,7 @@ private fun ExpenseDialog(
                             ),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
-                                .clickable { category = item },
+                                .selectable(selected = active, role = Role.Button, onClick = { categoryName = item.name }),
                         ) {
                             Text(
                                 text = item.label,
@@ -694,7 +705,7 @@ private fun ExpenseDialog(
                 )
                 OutlinedTextField(
                     value = desc,
-                    onValueChange = { desc = it },
+                    onValueChange = { desc = it.take(120) },
                     label = { Text("Keterangan (opsional)") },
                     placeholder = { Text(category.label) },
                     singleLine = true,
@@ -705,7 +716,7 @@ private fun ExpenseDialog(
                     items = PaymentMethod.entries,
                     selected = method,
                     label = { it.label },
-                    onSelect = { method = it },
+                    onSelect = { methodName = it.name },
                 )
                 if (error != null) {
                     Text(

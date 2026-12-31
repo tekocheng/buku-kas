@@ -17,9 +17,9 @@ Ambil `BukuKas-v1.0.0.apk` (1,63 MB, R8 release-signed) dan `SHA256SUMS.txt` dar
 - **20 template usaha (117 item):** Umum / Jasa, Cuci Kendaraan, Laundry, Bengkel, Barbershop, Kedai, Toko ATK & Fotokopi, Warung / Sembako, Konter HP, Kuliner PO, Warteg, Cuci Sepatu & Tas, Jastip, Jahit / Permak, Salon, Depot Air & Gas LPG, Toko Bangunan Kecil, Pet Shop, Rental, dan Gerobak. Dilengkapi kotak pencarian template.
 - **Preset fleksibel:** tambah, ubah, sembunyikan sementara, atau hapus permanen. Kategori memakai teks bebas, dan riwayat transaksi lama tetap aman karena menyimpan salinan nama item.
 - **Riwayat & rekap:** cari transaksi berdasarkan kode/plat/meja, item, atau pelanggan; filter per tanggal, tipe, dan metode bayar. Lihat ringkasan harian, mingguan, bulanan, atau rentang kustom beserta grafik batang dan porsi persentase metode bayar.
-- **Nota WhatsApp & printer thermal:** bagikan nota lewat WhatsApp (`wa.me` atau share sheet) atau cetak ke printer Bluetooth ESC/POS 58mm dan 80mm.
-- **Backup lokal & Google Drive:** ekspor/impor JSON (dengan pratinjau jumlah data dan pilihan gabung/ganti) dan ekspor CSV ramah Excel. Opsional sync otomatis ke Google Drive (`appDataFolder`, menyimpan 7 snapshot terbaru).
-- **Ringan di HP lama:** geser antar tab lewat `HorizontalPager`, Material You (Monet) otomatis di Android 12+ dengan fallback palet teal/charcoal di Android 8–11, ABI `arm64-v8a` & `armeabi-v7a`, dan Baseline Profile bawaan.
+- **Nota WhatsApp & printer thermal:** bagikan nota lewat WhatsApp (`wa.me` atau share sheet) atau cetak ke printer Bluetooth ESC/POS 58mm dan 80mm (opsi potong kertas otomatis untuk printer auto-cutter).
+- **Backup lokal & Google Drive:** ekspor/impor JSON (termasuk profil usaha, pratinjau jumlah data, pilihan gabung/ganti) dan ekspor CSV ramah Excel. Opsional sync otomatis ke Google Drive (`appDataFolder`, menyimpan 7 snapshot harian terbaru).
+- **Ringan di HP lama:** geser antar tab lewat `HorizontalPager`, Material You (Monet) otomatis di Android 12+ dengan fallback palet teal/charcoal di Android 8–11, ABI `arm64-v8a` & `armeabi-v7a`, dan profil baseline bawaan library AndroidX Compose.
 
 ## Spesifikasi teknis
 
@@ -49,8 +49,8 @@ Tombol sync Google Drive memerlukan keystore rilis tetap dan OAuth Client ID And
 
 ## Skema versi
 
-- Rilis stabil memakai `1.0.0` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
-- Build CI/commit menghasilkan `1.0.0-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
+- Rilis stabil memakai `1.0.1` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
+- Build CI/commit menghasilkan `1.0.1-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
 
 ## Build & test
 

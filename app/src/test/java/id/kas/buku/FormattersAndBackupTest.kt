@@ -8,6 +8,7 @@ import id.kas.buku.data.ServiceEntity
 import id.kas.buku.data.ShopProfile
 import id.kas.buku.data.TransactionEntity
 import id.kas.buku.data.TransactionType
+import id.kas.buku.data.readUtf8Bounded
 import id.kas.buku.util.DateRanges
 import id.kas.buku.util.Formatters
 import org.junit.Assert.assertEquals
@@ -15,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -36,6 +38,11 @@ class FormattersAndBackupTest {
         assertEquals(25_000L, Formatters.parseRupiahDigits("Rp 25.000"))
         assertNull(Formatters.parseRupiahDigits(""))
         assertNull(Formatters.parseRupiahDigits("1234567890123"))
+        assertEquals("Rp 500rb", Formatters.compactRupiah(500_000L))
+        assertEquals("Rp 2jt", Formatters.compactRupiah(2_000_000L))
+        assertEquals("512 B", Formatters.formatBytes("512"))
+        assertEquals("2,0 KB", Formatters.formatBytes("2048"))
+        assertEquals("30/12/2026 11:00", Formatters.formatDriveTimestamp("2026-12-30T04:00:00Z", ZoneId.of("Asia/Jakarta")))
     }
 
     @Test
@@ -48,6 +55,7 @@ class FormattersAndBackupTest {
         assertEquals("Umum", Formatters.normalizeCategory("   "))
         assertEquals("6281234567890", Formatters.normalizeWhatsAppPhone("0812-3456-7890"))
         assertEquals("6281234567890", Formatters.normalizeWhatsAppPhone("+62 812 3456 7890"))
+        assertEquals("6281234567890", Formatters.normalizeWhatsAppPhone("62081234567890"))
         assertEquals("6281234567890", Formatters.normalizeWhatsAppPhone("81234567890"))
         assertNull(Formatters.normalizeWhatsAppPhone("12345"))
     }
@@ -121,7 +129,7 @@ class FormattersAndBackupTest {
     }
 
     @Test
-    fun backupJsonSupportsFreeFormAndLegacyCarwashBackups() {
+    fun backupJsonSupportsFreeFormShopProfileAndLegacyCarwashBackups() {
         val svc = ServiceEntity(
             id = 10L,
             exportUuid = "svc-uuid-1",
@@ -140,9 +148,15 @@ class FormattersAndBackupTest {
             plateNumber = "NOTA 12",
             createdAtEpochMs = 1_798_592_400_000L,
         )
-        val decoded = BackupCodec.decodeAndValidate(BackupCodec.encodeJson(listOf(svc), listOf(tx)))
+        val profile = ShopProfile(shopName = "Laundry Bersih", address = "Jl. Mawar 1", paperWidthMm = 80)
+        val decoded = BackupCodec.decodeAndValidate(
+            BackupCodec.encodeJson(listOf(svc), listOf(tx), shopProfile = profile),
+            nowMs = 1_798_592_500_000L,
+        )
         assertEquals("Kiloan", decoded.services.single().category)
         assertEquals("svc-uuid-1", decoded.transactions.single().serviceUuid)
+        assertEquals("Laundry Bersih", decoded.shopProfile?.shopName)
+        assertEquals(80, decoded.shopProfile?.paperWidthMm)
 
         val legacyV1 = """
             {
@@ -164,10 +178,11 @@ class FormattersAndBackupTest {
               ]
             }
         """.trimIndent()
-        val parsedLegacy = BackupCodec.decodeAndValidate(legacyV1)
+        val parsedLegacy = BackupCodec.decodeAndValidate(legacyV1, nowMs = 1_798_592_500_000L)
         assertEquals("MOTOR", parsedLegacy.services.single().category)
         assertEquals("SABUN_KIMIA", parsedLegacy.transactions.single().expenseCategory)
         assertEquals(ExpenseCategory.BAHAN_OPERASIONAL, ExpenseCategory.fromBackupCode("SABUN_KIMIA"))
+        assertNull(parsedLegacy.shopProfile)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -185,14 +200,45 @@ class FormattersAndBackupTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun backupRejectsIncomeWithExpenseCategory() {
+        BackupCodec.decodeAndValidate(
+            """{"schemaVersion":1,"exportedAtEpochMs":1,"services":[],"transactions":[{"exportUuid":"tx-1","type":"INCOME","amountRupiah":5000,"paymentMethod":"TUNAI","serviceNameSnapshot":"Item","expenseCategory":"LAINNYA","createdAtEpochMs":1000}]}""",
+            nowMs = 10_000L,
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun backupRejectsAmountAboveCeiling() {
+        BackupCodec.decodeAndValidate(
+            """{"schemaVersion":1,"exportedAtEpochMs":1,"services":[],"transactions":[{"exportUuid":"tx-1","type":"INCOME","amountRupiah":9223372036854775807,"paymentMethod":"TUNAI","serviceNameSnapshot":"Item","createdAtEpochMs":1000}]}""",
+            nowMs = 10_000L,
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun backupRejectsFarFutureTimestamp() {
+        BackupCodec.decodeAndValidate(
+            """{"schemaVersion":1,"exportedAtEpochMs":1,"services":[],"transactions":[{"exportUuid":"tx-1","type":"INCOME","amountRupiah":5000,"paymentMethod":"TUNAI","serviceNameSnapshot":"Item","createdAtEpochMs":2000000000000}]}""",
+            nowMs = 1_000_000_000_000L,
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun backupRejectsDuplicateTransactionUuid() {
         BackupCodec.decodeAndValidate(
             """{"schemaVersion":1,"exportedAtEpochMs":1,"services":[],"transactions":[{"exportUuid":"dup","type":"INCOME","amountRupiah":15000,"paymentMethod":"TUNAI","serviceNameSnapshot":"A","createdAtEpochMs":1000},{"exportUuid":"dup","type":"EXPENSE","amountRupiah":5000,"paymentMethod":"TUNAI","serviceNameSnapshot":"B","createdAtEpochMs":2000}]}""",
+            nowMs = 10_000L,
         )
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun backupRejectsCorruptedJson() {
         BackupCodec.decodeAndValidate("{broken json")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun readUtf8BoundedRejectsOversizedStream() {
+        val data = ByteArray(128) { 'a'.code.toByte() }
+        readUtf8Bounded(ByteArrayInputStream(data), maxBytes = 64, label = "Tes")
     }
 }

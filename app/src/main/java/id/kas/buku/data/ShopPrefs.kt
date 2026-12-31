@@ -13,11 +13,13 @@ data class ShopProfile(
     val printerAddress: String = "",
     val printerName: String = "",
     val paperWidthMm: Int = 58,
+    val autoCutPaper: Boolean = false,
     val lastBackupEpochMs: Long = 0L,
     val driveSyncEnabled: Boolean = false,
     val lastCloudSyncEpochMs: Long = 0L,
     val lastCloudError: String = "",
     val cloudDirty: Boolean = false,
+    val dataRevision: Long = 0L,
 ) {
     val lineWidthChars: Int get() = if (paperWidthMm >= 80) 48 else 32
 
@@ -45,11 +47,13 @@ class ShopPrefs(context: Context) {
             .putString(KEY_PRINTER_ADDR, next.printerAddress)
             .putString(KEY_PRINTER_NAME, next.printerName)
             .putInt(KEY_PAPER_WIDTH, if (next.paperWidthMm >= 80) 80 else 58)
+            .putBoolean(KEY_AUTO_CUT, next.autoCutPaper)
             .putLong(KEY_LAST_BACKUP, next.lastBackupEpochMs.coerceAtLeast(0L))
             .putBoolean(KEY_DRIVE_ENABLED, next.driveSyncEnabled)
             .putLong(KEY_LAST_CLOUD_SYNC, next.lastCloudSyncEpochMs.coerceAtLeast(0L))
             .putString(KEY_LAST_CLOUD_ERROR, next.lastCloudError.trim())
             .putBoolean(KEY_CLOUD_DIRTY, next.cloudDirty)
+            .putLong(KEY_DATA_REVISION, next.dataRevision.coerceAtLeast(0L))
             .apply()
         _profile.value = read()
     }
@@ -62,11 +66,13 @@ class ShopPrefs(context: Context) {
         printerAddress = prefs.getString(KEY_PRINTER_ADDR, "").orEmpty(),
         printerName = prefs.getString(KEY_PRINTER_NAME, "").orEmpty(),
         paperWidthMm = if (prefs.getInt(KEY_PAPER_WIDTH, 58) >= 80) 80 else 58,
+        autoCutPaper = prefs.getBoolean(KEY_AUTO_CUT, false),
         lastBackupEpochMs = prefs.getLong(KEY_LAST_BACKUP, 0L),
         driveSyncEnabled = prefs.getBoolean(KEY_DRIVE_ENABLED, false),
         lastCloudSyncEpochMs = prefs.getLong(KEY_LAST_CLOUD_SYNC, 0L),
         lastCloudError = prefs.getString(KEY_LAST_CLOUD_ERROR, "").orEmpty(),
         cloudDirty = prefs.getBoolean(KEY_CLOUD_DIRTY, false),
+        dataRevision = prefs.getLong(KEY_DATA_REVISION, 0L),
     )
 
     private companion object {
@@ -77,10 +83,12 @@ class ShopPrefs(context: Context) {
         const val KEY_PRINTER_ADDR = "printer_address"
         const val KEY_PRINTER_NAME = "printer_name"
         const val KEY_PAPER_WIDTH = "paper_width_mm"
+        const val KEY_AUTO_CUT = "auto_cut_paper"
         const val KEY_LAST_BACKUP = "last_backup_epoch_ms"
         const val KEY_DRIVE_ENABLED = "drive_sync_enabled"
         const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_epoch_ms"
         const val KEY_LAST_CLOUD_ERROR = "last_cloud_error"
         const val KEY_CLOUD_DIRTY = "cloud_dirty"
+        const val KEY_DATA_REVISION = "data_revision"
     }
 }

@@ -14,15 +14,17 @@ class DriveSyncHelperTest {
     fun parseFileListHandlesValidResponse() {
         val raw = """
             {
+              "nextPageToken": "tok-2",
               "files": [
                 {"id": "f1", "name": "buku-kas-2026-12-30-120000.json", "createdTime": "2026-12-30T04:00:00Z", "size": "1234"}
               ]
             }
         """.trimIndent()
-        val files = DriveBackupPlanner.parseFileList(raw)
-        assertEquals(1, files.size)
-        assertEquals("f1", files.single().id)
-        assertEquals("1234", files.single().size)
+        val page = DriveBackupPlanner.parseFileListPage(raw)
+        assertEquals("tok-2", page.nextPageToken)
+        assertEquals(1, page.files.size)
+        assertEquals("f1", page.files.single().id)
+        assertEquals("1234", page.files.single().size)
     }
 
     @Test(expected = IOException::class)
@@ -39,6 +41,32 @@ class DriveSyncHelperTest {
         val toDelete = DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 7)
         assertEquals(listOf("id-03", "id-02", "id-01"), toDelete.map { it.id })
         assertTrue(DriveBackupPlanner.selectBackupsToDelete(files.take(7), keepCount = 7).isEmpty())
+    }
+
+    @Test
+    fun selectBackupsToDeleteDeduplicatesSameDayEditsWithoutEvictingOlderDays() {
+        val olderDays = (1..6).map { i ->
+            val day = i.toString().padStart(2, '0')
+            DriveFileEntry(id = "day-$day", name = "buku-kas-2026-12-$day.json", createdTime = "2026-12-${day}T23:00:00Z")
+        }
+        val sameDayEdits = (1..7).map { h ->
+            val hh = h.toString().padStart(2, '0')
+            DriveFileEntry(id = "today-$hh", name = "buku-kas-2026-12-07-$hh.json", createdTime = "2026-12-07T$hh:00:00Z")
+        }
+        val toDelete = DriveBackupPlanner.selectBackupsToDelete(olderDays + sameDayEdits, keepCount = 7)
+        assertEquals(
+            listOf("today-06", "today-05", "today-04", "today-03", "today-02", "today-01"),
+            toDelete.map { it.id },
+        )
+    }
+
+    @Test
+    fun selectBackupsToDeleteHandlesBlankCreatedTimeIndividually() {
+        val files = listOf(
+            DriveFileEntry(id = "a", name = "buku-kas-a.json", createdTime = ""),
+            DriveFileEntry(id = "b", name = "buku-kas-b.json", createdTime = ""),
+        )
+        assertTrue(DriveBackupPlanner.selectBackupsToDelete(files, keepCount = 7).isEmpty())
     }
 
     @Test

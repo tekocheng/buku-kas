@@ -25,9 +25,10 @@ data class PairedPrinter(
 object EscPosEncoder {
     private val INIT = byteArrayOf(0x1B, 0x40)
     private val ALIGN_LEFT = byteArrayOf(0x1B, 0x61, 0x00)
-    private val FEED_3_AND_CUT = byteArrayOf(0x1B, 0x64, 0x04, 0x1D, 0x56, 0x41, 0x10)
+    private val FEED_LINES = byteArrayOf(0x1B, 0x64, 0x04)
+    private val CUT_PARTIAL = byteArrayOf(0x1D, 0x56, 0x41, 0x10)
 
-    fun encodeText(text: String): ByteArray {
+    fun encodeText(text: String, cutPaper: Boolean = false): ByteArray {
         val ascii = Formatters.sanitizeAscii(text)
             .replace("\r\n", "\n")
             .replace('\r', '\n')
@@ -36,7 +37,10 @@ object EscPosEncoder {
         out.write(ALIGN_LEFT)
         out.write(ascii.toByteArray(Charsets.US_ASCII))
         out.write('\n'.code)
-        out.write(FEED_3_AND_CUT)
+        out.write(FEED_LINES)
+        if (cutPaper) {
+            out.write(CUT_PARTIAL)
+        }
         return out.toByteArray()
     }
 }
@@ -44,6 +48,7 @@ object EscPosEncoder {
 object BluetoothThermalPrinter {
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     private const val CONNECT_TIMEOUT_MS = 8_000L
+    private const val WRITE_TIMEOUT_MS = 15_000L
 
     fun hasPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -85,6 +90,7 @@ object BluetoothThermalPrinter {
         context: Context,
         printerAddress: String,
         receiptText: String,
+        cutPaper: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (printerAddress.isBlank()) {
             return@withContext Result.failure(IllegalStateException("Printer thermal belum dipilih di Pengaturan."))
@@ -100,7 +106,7 @@ object BluetoothThermalPrinter {
             return@withContext Result.failure(IllegalStateException("Aktifkan Bluetooth terlebih dahulu."))
         }
 
-        val payload = EscPosEncoder.encodeText(receiptText)
+        val payload = EscPosEncoder.encodeText(receiptText, cutPaper = cutPaper)
         val socket = try {
             val device = adapter.getRemoteDevice(printerAddress)
             device.createRfcommSocketToServiceRecord(SPP_UUID)
@@ -114,20 +120,31 @@ object BluetoothThermalPrinter {
 
         val timedOut = AtomicBoolean(false)
         try {
+            runCatching { adapter.cancelDiscovery() }
             coroutineScope {
-                val watchdog = launch {
+                val connectWatchdog = launch {
                     delay(CONNECT_TIMEOUT_MS)
                     timedOut.set(true)
                     runCatching { socket.close() }
                 }
                 try {
                     socket.connect()
+                } finally {
+                    connectWatchdog.cancel()
+                }
+
+                val writeWatchdog = launch {
+                    delay(WRITE_TIMEOUT_MS)
+                    timedOut.set(true)
+                    runCatching { socket.close() }
+                }
+                try {
                     socket.outputStream.use { out ->
                         out.write(payload)
                         out.flush()
                     }
                 } finally {
-                    watchdog.cancel()
+                    writeWatchdog.cancel()
                 }
             }
             Result.success(Unit)

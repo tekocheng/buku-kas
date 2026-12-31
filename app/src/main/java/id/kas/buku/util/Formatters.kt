@@ -69,6 +69,7 @@ object Formatters {
         if (raw.isNullOrBlank()) return null
         val digits = raw.filter(Char::isDigit)
         val normalized = when {
+            digits.startsWith("620") -> "62" + digits.drop(3)
             digits.startsWith("62") -> digits
             digits.startsWith("0") -> "62" + digits.drop(1)
             digits.startsWith("8") -> "62$digits"
@@ -76,6 +77,34 @@ object Formatters {
         }
         return normalized.takeIf { it.length in 9..15 }
     }
+
+    fun compactRupiah(amount: Long): String {
+        val negative = amount < 0L
+        val prefix = if (negative) "-Rp " else "Rp "
+        val absDouble = if (amount == Long.MIN_VALUE) Long.MAX_VALUE.toDouble() else kotlin.math.abs(amount).toDouble()
+        return when {
+            absDouble >= 1_000_000_000.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000_000.0).removeSuffix(",0")}M"
+            absDouble >= 1_000_000.0 -> "${prefix}${"%.1f".format(indonesiaLocale, absDouble / 1_000_000.0).removeSuffix(",0")}jt"
+            absDouble >= 1_000.0 -> "${prefix}${"%.0f".format(indonesiaLocale, absDouble / 1_000.0)}rb"
+            else -> rupiah(amount)
+        }
+    }
+
+    fun formatBytes(rawSize: String): String {
+        val bytes = rawSize.toLongOrNull() ?: return "$rawSize B"
+        return when {
+            bytes >= 1_048_576L -> "${"%.1f".format(indonesiaLocale, bytes / 1_048_576.0)} MB"
+            bytes >= 1_024L -> "${"%.1f".format(indonesiaLocale, bytes / 1_024.0)} KB"
+            else -> "$bytes B"
+        }
+    }
+
+    fun formatDriveTimestamp(isoUtc: String, zoneId: ZoneId = ZoneId.systemDefault()): String =
+        runCatching {
+            Instant.parse(isoUtc).atZone(zoneId).format(dateTimeFormatter)
+        }.getOrElse {
+            isoUtc.take(19).replace('T', ' ')
+        }
 
     fun formatTime(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochMilli(epochMs).atZone(zoneId).format(timeFormatter)
@@ -132,13 +161,17 @@ object Formatters {
         lines += centerLine(profile.shopName.ifBlank { "Buku Kas" }, w)
         if (profile.address.isNotBlank()) lines += wrapText(profile.address, w).map { centerLine(it, w) }
         if (profile.phone.isNotBlank()) lines += centerLine(profile.phone, w)
+        if (tx.type == TransactionType.EXPENSE) {
+            lines += centerLine("BUKTI PENGELUARAN", w)
+        }
         lines += divider
         lines += keyValue("No", "#${tx.id.coerceAtLeast(1)}", w)
         lines += keyValue("Waktu", formatDateTime(tx.createdAtEpochMs, zoneId), w)
+        tx.expenseCategory?.let { lines += keyValue("Kategori", it.label, w) }
         tx.plateNumber?.let { lines += keyValue("Ref/Plat", it, w) }
         tx.customerName?.takeIf { it.isNotBlank() }?.let { lines += keyValue("Pelanggan", it, w) }
         lines += divider
-        lines += keyValue(tx.serviceNameSnapshot, rupiah(tx.amountRupiah), w)
+        lines += keyValueWrapped(tx.serviceNameSnapshot, rupiah(tx.amountRupiah), w)
         lines += keyValue("Bayar", tx.paymentMethod.label, w)
         if (tx.note.isNotBlank()) {
             lines += wrapText("Catatan: ${tx.note}", w)
@@ -166,6 +199,21 @@ object Formatters {
         } else {
             val maxLabel = (width - value.length - 1).coerceAtLeast(4)
             "${label.take(maxLabel)} $value"
+        }
+    }
+
+    private fun keyValueWrapped(label: String, value: String, width: Int): List<String> {
+        if (label.length + 1 + value.length <= width) {
+            return listOf(label + " ".repeat(width - label.length - value.length) + value)
+        }
+        val wrapped = wrapText(label, width)
+        if (wrapped.isEmpty()) return listOf(value)
+        val last = wrapped.last()
+        return if (last.length + 1 + value.length <= width) {
+            wrapped.dropLast(1) + (last + " ".repeat(width - last.length - value.length) + value)
+        } else {
+            val rightAligned = if (value.length >= width) value else " ".repeat(width - value.length) + value
+            wrapped + rightAligned
         }
     }
 

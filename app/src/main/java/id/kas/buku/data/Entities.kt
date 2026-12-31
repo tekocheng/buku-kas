@@ -52,6 +52,7 @@ data class ServiceEntity(
     indices = [
         Index(value = ["createdAtEpochMs"]),
         Index(value = ["plateNumber"]),
+        Index(value = ["serviceId"]),
         Index(value = ["exportUuid"], unique = true),
     ],
 )

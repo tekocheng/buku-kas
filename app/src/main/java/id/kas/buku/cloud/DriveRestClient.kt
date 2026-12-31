@@ -1,5 +1,6 @@
 package id.kas.buku.cloud
 
+import id.kas.buku.data.readUtf8Bounded
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -8,6 +9,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 
 @Serializable
 data class DriveFileEntry(
@@ -18,8 +20,9 @@ data class DriveFileEntry(
 )
 
 @Serializable
-private data class DriveFileListResponse(
+data class DriveFileListPage(
     val files: List<DriveFileEntry> = emptyList(),
+    val nextPageToken: String? = null,
 )
 
 @Serializable
@@ -32,18 +35,32 @@ class DriveAuthException(message: String) : IOException(message)
 
 object DriveBackupPlanner {
     private val json = Json { ignoreUnknownKeys = true }
+    private val isoDatePrefix = Regex("\\d{4}-\\d{2}-\\d{2}")
 
-    fun parseFileList(rawJson: String): List<DriveFileEntry> =
+    fun parseFileListPage(rawJson: String): DriveFileListPage =
         try {
-            json.decodeFromString<DriveFileListResponse>(rawJson).files
+            json.decodeFromString<DriveFileListPage>(rawJson)
         } catch (_: Exception) {
             throw IOException("Respon daftar backup Google Drive tidak valid.")
         }
 
+    fun parseFileList(rawJson: String): List<DriveFileEntry> = parseFileListPage(rawJson).files
+
+    // Keep the newest snapshot per calendar day (up to keepCount distinct days) so rapid edits don't evict prior days.
     fun selectBackupsToDelete(files: List<DriveFileEntry>, keepCount: Int = 7): List<DriveFileEntry> {
         val safeKeep = keepCount.coerceAtLeast(1)
         val sortedNewestFirst = files.sortedByDescending { it.createdTime }
-        return if (sortedNewestFirst.size <= safeKeep) emptyList() else sortedNewestFirst.drop(safeKeep)
+        val keptDays = HashSet<String>()
+        val toDelete = mutableListOf<DriveFileEntry>()
+        for (entry in sortedNewestFirst) {
+            val dayKey = entry.createdTime.take(10).takeIf { isoDatePrefix.matches(it) } ?: entry.id
+            if (dayKey !in keptDays && keptDays.size < safeKeep) {
+                keptDays.add(dayKey)
+            } else {
+                toDelete.add(entry)
+            }
+        }
+        return toDelete
     }
 
     fun buildMultipartBody(
@@ -55,15 +72,15 @@ object DriveBackupPlanner {
             DriveUploadMetadata(name = fileName, parents = listOf("appDataFolder")),
         )
         val out = ByteArrayOutputStream()
-        fun writeAscii(s: String) = out.write(s.toByteArray(Charsets.UTF_8))
+        fun writeUtf8(s: String) = out.write(s.toByteArray(Charsets.UTF_8))
 
-        writeAscii("--$boundary\r\n")
-        writeAscii("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-        writeAscii(meta)
-        writeAscii("\r\n--$boundary\r\n")
-        writeAscii("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-        writeAscii(contentJson)
-        writeAscii("\r\n--$boundary--\r\n")
+        writeUtf8("--$boundary\r\n")
+        writeUtf8("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+        writeUtf8(meta)
+        writeUtf8("\r\n--$boundary\r\n")
+        writeUtf8("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+        writeUtf8(contentJson)
+        writeUtf8("\r\n--$boundary--\r\n")
         return out.toByteArray()
     }
 }
@@ -72,14 +89,24 @@ object DriveRestClient {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_SNAPSHOTS = 7
+    private const val MAX_LIST_PAGES = 10
 
     fun listBackups(accessToken: String): List<DriveFileEntry> {
-        val fields = URLEncoder.encode("files(id,name,createdTime,size)", "UTF-8")
+        val fields = URLEncoder.encode("nextPageToken,files(id,name,createdTime,size)", "UTF-8")
         val order = URLEncoder.encode("createdTime desc", "UTF-8")
         val query = URLEncoder.encode("trashed = false and name contains 'buku-kas-'", "UTF-8")
-        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=25&orderBy=$order&fields=$fields&q=$query"
-        val body = execute(url, "GET", accessToken)
-        return DriveBackupPlanner.parseFileList(body)
+        val allFiles = mutableListOf<DriveFileEntry>()
+        var pageToken: String? = null
+        var pages = 0
+        while (pages < MAX_LIST_PAGES) {
+            val tokenParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+            val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=25&orderBy=$order&fields=$fields&q=$query$tokenParam"
+            val page = DriveBackupPlanner.parseFileListPage(execute(url, "GET", accessToken))
+            allFiles.addAll(page.files)
+            pageToken = page.nextPageToken?.takeIf { it.isNotBlank() } ?: break
+            pages++
+        }
+        return allFiles
     }
 
     fun uploadSnapshotAndRotate(
@@ -87,7 +114,7 @@ object DriveRestClient {
         fileName: String,
         jsonContent: String,
     ): Int {
-        val boundary = "buku_kas_${System.currentTimeMillis()}"
+        val boundary = "buku_kas_${UUID.randomUUID().toString().replace("-", "")}"
         val bodyBytes = DriveBackupPlanner.buildMultipartBody(fileName, jsonContent, boundary)
         val url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name"
         execute(
@@ -99,10 +126,13 @@ object DriveRestClient {
         )
         val existing = runCatching { listBackups(accessToken) }.getOrDefault(emptyList())
         val stale = DriveBackupPlanner.selectBackupsToDelete(existing, MAX_SNAPSHOTS)
+        var deletedCount = 0
         for (entry in stale) {
-            runCatching { deleteFile(accessToken, entry.id) }
+            if (runCatching { deleteFile(accessToken, entry.id) }.isSuccess) {
+                deletedCount++
+            }
         }
-        return existing.size.coerceAtLeast(1)
+        return (existing.size - deletedCount).coerceAtLeast(1)
     }
 
     fun downloadBackup(accessToken: String, fileId: String): String {
@@ -140,7 +170,7 @@ object DriveRestClient {
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.use { it.bufferedReader(Charsets.UTF_8).readText() }.orEmpty()
+            val text = stream?.use { readUtf8Bounded(it, label = "Respon Google Drive") }.orEmpty()
             when {
                 code in 200..299 -> text
                 code == 401 || code == 403 -> throw DriveAuthException("Izin Google Drive ditolak ($code). Hubungkan ulang akun.")
