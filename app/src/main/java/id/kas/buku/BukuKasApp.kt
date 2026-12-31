@@ -147,7 +147,10 @@ class BukuKasApp : Application() {
         val now = System.currentTimeMillis()
         val last = shopPrefs.profile.value.lastUpdateCheckEpochMs
         if (last > 0L && now >= last && now - last < AppUpdater.CHECK_INTERVAL_MS) return
-        val result = AppUpdater.checkForUpdate(AppUpdater.currentVersionName(this))
+        val result = AppUpdater.checkForUpdate(
+            currentVersion = AppUpdater.currentVersionName(this),
+            channel = shopPrefs.profile.value.updateChannel,
+        )
         result.onSuccess { info ->
             shopPrefs.update { it.copy(lastUpdateCheckEpochMs = now) }
             _availableUpdate.value = info

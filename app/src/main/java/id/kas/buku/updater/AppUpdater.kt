@@ -57,6 +57,11 @@ data class SemVer(
     }
 }
 
+enum class UpdateChannel(val label: String) {
+    STABLE("Stabil"),
+    CI("CI"),
+}
+
 data class UpdateInfo(
     val tagName: String,
     val versionName: String,
@@ -67,6 +72,7 @@ data class UpdateInfo(
     val apkSizeBytes: Long,
     val expectedSha256: String?,
     val sha256SumsUrl: String?,
+    val isPrerelease: Boolean = false,
 )
 
 sealed class InstallResult {
@@ -145,7 +151,34 @@ object UpdatePlanner {
         } catch (_: Exception) {
             throw IOException("Respon pembaruan GitHub tidak valid.")
         }
-        if (release.draft || release.prerelease) return null
+        return toUpdateInfo(release, currentVersion, allowPrerelease = false)
+    }
+
+    fun parseReleaseList(
+        rawJson: String,
+        currentVersion: String,
+        channel: UpdateChannel,
+    ): UpdateInfo? {
+        val releases = try {
+            json.decodeFromString<List<GitHubReleaseDto>>(rawJson)
+        } catch (_: Exception) {
+            throw IOException("Respon pembaruan GitHub tidak valid.")
+        }
+        val allowPrerelease = channel == UpdateChannel.CI
+        return releases
+            .mapNotNull { toUpdateInfo(it, currentVersion, allowPrerelease = allowPrerelease) }
+            .maxByOrNull { parseSemVer(it.tagName) ?: SemVer(0, 0, 0) }
+    }
+
+    private fun toUpdateInfo(
+        release: GitHubReleaseDto,
+        currentVersion: String,
+        allowPrerelease: Boolean,
+    ): UpdateInfo? {
+        if (release.draft) return null
+        val parsedVer = parseSemVer(release.tag_name) ?: return null
+        val isPre = release.prerelease || parsedVer.isPrerelease
+        if (!allowPrerelease && isPre) return null
         if (!isNewerVersion(release.tag_name, currentVersion)) return null
 
         val releaseUrl = release.html_url.takeIf(::isAllowedDownloadUrl) ?: AppUpdater.RELEASES_PAGE_URL
@@ -166,12 +199,14 @@ object UpdatePlanner {
             apkSizeBytes = apkAsset?.size ?: 0L,
             expectedSha256 = parseSha256Digest(apkAsset?.digest),
             sha256SumsUrl = sumsAsset?.browser_download_url,
+            isPrerelease = isPre,
         )
     }
 }
 
 object AppUpdater {
     const val RELEASES_API_URL = "https://api.github.com/repos/tekocheng/buku-kas/releases/latest"
+    const val RELEASES_LIST_API_URL = "https://api.github.com/repos/tekocheng/buku-kas/releases?per_page=20"
     const val RELEASES_PAGE_URL = "https://github.com/tekocheng/buku-kas/releases/latest"
     const val CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_API_BYTES = 1 * 1024 * 1024
@@ -192,9 +227,14 @@ object AppUpdater {
             info.versionName.orEmpty().ifBlank { FALLBACK_VERSION_NAME }
         }.getOrDefault(FALLBACK_VERSION_NAME)
 
-    suspend fun checkForUpdate(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(
+        currentVersion: String,
+        channel: UpdateChannel = UpdateChannel.STABLE,
+    ): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         try {
-            val body = openAllowedHttpsConnection(RELEASES_API_URL, accept = "application/vnd.github+json").let { conn ->
+            // Use /releases/latest for Stable so >20 CI prereleases never hide the latest stable release.
+            val endpoint = if (channel == UpdateChannel.STABLE) RELEASES_API_URL else RELEASES_LIST_API_URL
+            val body = openAllowedHttpsConnection(endpoint, accept = "application/vnd.github+json").let { conn ->
                 try {
                     when (val code = conn.responseCode) {
                         in 200..299 -> conn.inputStream.use {
@@ -209,7 +249,11 @@ object AppUpdater {
                 }
             }
 
-            val parsed = UpdatePlanner.parseLatestRelease(body, currentVersion) ?: return@withContext Result.success(null)
+            val parsed = if (channel == UpdateChannel.STABLE) {
+                UpdatePlanner.parseLatestRelease(body, currentVersion)
+            } else {
+                UpdatePlanner.parseReleaseList(body, currentVersion, channel)
+            } ?: return@withContext Result.success(null)
             if (parsed.expectedSha256 == null && parsed.apkName != null && parsed.sha256SumsUrl != null) {
                 val resolvedHash = fetchSha256FromSums(parsed.sha256SumsUrl, parsed.apkName)
                 Result.success(parsed.copy(expectedSha256 = resolvedHash))

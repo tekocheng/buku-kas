@@ -1,6 +1,7 @@
 package id.kas.buku.data
 
 import android.content.Context
+import id.kas.buku.updater.UpdateChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,8 +23,10 @@ data class ShopProfile(
     val dataRevision: Long = 0L,
     val setupCompleted: Boolean = false,
     val lastUpdateCheckEpochMs: Long = 0L,
+    val updateCiChannel: Boolean = false,
 ) {
     val lineWidthChars: Int get() = if (paperWidthMm >= 80) 48 else 32
+    val updateChannel: UpdateChannel get() = if (updateCiChannel) UpdateChannel.CI else UpdateChannel.STABLE
 
     fun isBackupOverdue(nowMs: Long = System.currentTimeMillis()): Boolean {
         val newest = maxOf(lastBackupEpochMs, lastCloudSyncEpochMs)
@@ -58,6 +61,7 @@ class ShopPrefs(context: Context) {
             .putLong(KEY_DATA_REVISION, next.dataRevision.coerceAtLeast(0L))
             .putBoolean(KEY_SETUP_COMPLETED, next.setupCompleted)
             .putLong(KEY_LAST_UPDATE_CHECK, next.lastUpdateCheckEpochMs.coerceAtLeast(0L))
+            .putBoolean(KEY_UPDATE_CI_CHANNEL, next.updateCiChannel)
             .apply()
         _profile.value = read()
     }
@@ -79,6 +83,7 @@ class ShopPrefs(context: Context) {
         dataRevision = prefs.getLong(KEY_DATA_REVISION, 0L),
         setupCompleted = prefs.getBoolean(KEY_SETUP_COMPLETED, false),
         lastUpdateCheckEpochMs = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L),
+        updateCiChannel = prefs.getBoolean(KEY_UPDATE_CI_CHANNEL, false),
     )
 
     private companion object {
@@ -98,5 +103,6 @@ class ShopPrefs(context: Context) {
         const val KEY_DATA_REVISION = "data_revision"
         const val KEY_SETUP_COMPLETED = "setup_completed"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check_epoch_ms"
+        const val KEY_UPDATE_CI_CHANNEL = "update_ci_channel"
     }
 }

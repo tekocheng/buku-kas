@@ -84,7 +84,7 @@ private class AppViewModelFactory(private val app: BukuKasApp) : ViewModelProvid
                 onUploadDriveSnapshot = { token -> app.uploadDriveSnapshot(token, enableSync = true) },
                 onCancelDriveSync = { DriveSyncScheduler.cancelAll(app) },
                 currentVersion = currentVersion,
-                onCheckUpdate = { AppUpdater.checkForUpdate(currentVersion) },
+                onCheckUpdate = { channel -> AppUpdater.checkForUpdate(currentVersion, channel) },
                 onDownloadUpdate = { info, onProgress -> AppUpdater.downloadAndVerifyApk(app, info, onProgress) },
                 onUpdateFound = app::updateAvailableCache,
                 onReopenSetupWizard = app::reopenSetupWizard,

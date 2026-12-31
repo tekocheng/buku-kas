@@ -17,6 +17,7 @@ import id.kas.buku.data.RestoreMode
 import id.kas.buku.data.ServiceEntity
 import id.kas.buku.data.ShopPrefs
 import id.kas.buku.data.ShopProfile
+import id.kas.buku.updater.UpdateChannel
 import id.kas.buku.updater.UpdateInfo
 import id.kas.buku.util.Formatters
 import kotlinx.coroutines.CancellationException
@@ -58,7 +59,7 @@ class SettingsViewModel(
     private val onUploadDriveSnapshot: suspend (String) -> Int? = { null },
     private val onCancelDriveSync: () -> Unit = {},
     val currentVersion: String,
-    private val onCheckUpdate: suspend () -> Result<UpdateInfo?> = { Result.success(null) },
+    private val onCheckUpdate: suspend (UpdateChannel) -> Result<UpdateInfo?> = { Result.success(null) },
     private val onDownloadUpdate: suspend (UpdateInfo, (Long, Long) -> Unit) -> Result<File> =
         { _, _ -> Result.failure(IllegalStateException("Updater belum tersedia.")) },
     private val onUpdateFound: (UpdateInfo?) -> Unit = {},
@@ -102,15 +103,28 @@ class SettingsViewModel(
         }
     }
 
+    fun setUpdateChannel(channel: UpdateChannel) {
+        val current = _updateState.value
+        if (current.checking || current.downloading || profile.value.updateChannel == channel) return
+        shopPrefs.update {
+            it.copy(updateCiChannel = channel == UpdateChannel.CI, lastUpdateCheckEpochMs = 0L)
+        }
+        onUpdateFound(null)
+        _updateState.update {
+            it.copy(info = null, downloadedApk = null, upToDate = false, message = null, isError = false)
+        }
+    }
+
     fun checkForUpdate() {
         val current = _updateState.value
         if (current.checking || current.downloading) return
+        val channel = profile.value.updateChannel
         _updateState.update {
             it.copy(checking = true, upToDate = false, message = null, isError = false)
         }
         viewModelScope.launch {
             try {
-                onCheckUpdate()
+                onCheckUpdate(channel)
                     .onSuccess { info ->
                         shopPrefs.update { it.copy(lastUpdateCheckEpochMs = System.currentTimeMillis()) }
                         onUpdateFound(info)
@@ -120,7 +134,7 @@ class SettingsViewModel(
                                 info = info,
                                 downloadedApk = if (info?.tagName == it.info?.tagName) it.downloadedApk else null,
                                 upToDate = info == null,
-                                message = if (info == null) "Aplikasi sudah versi terbaru (v$currentVersion)." else null,
+                                message = if (info == null) "Aplikasi sudah versi terbaru (v$currentVersion · ${channel.label})." else null,
                                 isError = false,
                             )
                         }

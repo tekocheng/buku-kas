@@ -1,5 +1,6 @@
 package id.kas.buku
 
+import id.kas.buku.updater.UpdateChannel
 import id.kas.buku.updater.UpdatePlanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +76,44 @@ class UpdatePlannerTest {
         val spacedInfo = UpdatePlanner.parseLatestRelease(spaced, "1.0.1")
         assertEquals("Buku Kas v1.0.2.apk", spacedInfo?.apkName)
         assertEquals(digestHex, UpdatePlanner.parseSha256Sums("$digestHex  Buku Kas v1.0.2.apk\n", spacedInfo!!.apkName!!))
+    }
+
+    @Test
+    fun parseReleaseListRespectsStableAndCiChannels() {
+        val hex = "b".repeat(64)
+        val raw = """
+            [
+              {
+                "tag_name": "v1.0.2-ci.5.def5678",
+                "html_url": "https://github.com/tekocheng/buku-kas/releases/tag/v1.0.2-ci.5.def5678",
+                "prerelease": true,
+                "assets": [
+                  {"name": "BukuKas-v1.0.2-ci.5.def5678.apk", "browser_download_url": "https://github.com/tekocheng/buku-kas/releases/download/v1.0.2-ci.5.def5678/BukuKas-v1.0.2-ci.5.def5678.apk", "digest": "sha256:$hex"}
+                ]
+              },
+              {
+                "tag_name": "v1.0.2-ci.4.abc1234",
+                "html_url": "https://github.com/tekocheng/buku-kas/releases/tag/v1.0.2-ci.4.abc1234",
+                "prerelease": true,
+                "assets": [
+                  {"name": "BukuKas-v1.0.2-ci.4.abc1234.apk", "browser_download_url": "https://github.com/tekocheng/buku-kas/releases/download/v1.0.2-ci.4.abc1234/BukuKas-v1.0.2-ci.4.abc1234.apk", "digest": "sha256:$hex"}
+                ]
+              },
+              {
+                "tag_name": "v1.0.1",
+                "html_url": "https://github.com/tekocheng/buku-kas/releases/tag/v1.0.1",
+                "prerelease": false,
+                "assets": [
+                  {"name": "BukuKas-v1.0.1.apk", "browser_download_url": "https://github.com/tekocheng/buku-kas/releases/download/v1.0.1/BukuKas-v1.0.1.apk", "digest": "sha256:$hex"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        assertEquals("v1.0.1", UpdatePlanner.parseReleaseList(raw, "1.0.0", UpdateChannel.STABLE)?.tagName)
+        assertNull(UpdatePlanner.parseReleaseList(raw, "1.0.2-ci.4.abc1234", UpdateChannel.STABLE))
+        val ciUpdate = UpdatePlanner.parseReleaseList(raw, "1.0.2-ci.4.abc1234", UpdateChannel.CI)
+        assertEquals("v1.0.2-ci.5.def5678", ciUpdate?.tagName)
+        assertTrue(ciUpdate?.isPrerelease == true)
     }
 
     @Test

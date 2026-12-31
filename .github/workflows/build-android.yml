@@ -14,26 +14,55 @@ on:
           - minified-preview
           - release-signed
           - debug
-        default: minified-preview
+        default: release-signed
       version_name:
-        description: "Optional stable versionName override (e.g. 1.0.2); blank uses 1.0.2-ci.<n>.<sha>"
+        description: "Optional stable versionName override (e.g. 1.0.2); blank publishes prerelease 1.0.2-ci.<n>.<sha>"
         type: string
         default: ""
       publish_release:
-        description: "Publish GitHub Release with APK and SHA256SUMS.txt (requires release-signed and version_name)"
+        description: "Publish release-signed APK + SHA256SUMS.txt to GitHub Releases (prerelease for CI, stable for X.Y.Z)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Unit Tests
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.7.1"
+
+      - name: Run unit tests
+        run: gradle --no-daemon --console=plain testDebugUnitTest
+
   build:
     name: Test & Build APK
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      BUILD_MODE: ${{ inputs.build_mode || 'minified-preview' }}
+      BUILD_MODE: ${{ inputs.build_mode || 'release-signed' }}
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      tag: ${{ steps.ver.outputs.tag }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+      apk_name: ${{ steps.pkg.outputs.apk_name }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -51,9 +80,50 @@ jobs:
         with:
           gradle-version: "9.7.1"
 
-      - name: Decode release keystore (optional)
+      - name: Resolve version metadata
+        id: ver
+        env:
+          INPUT_VER: ${{ inputs.version_name || '' }}
+        run: |
+          set -euo pipefail
+          total="$(git rev-list --count HEAD)"
+          sha="$(git rev-parse --short HEAD)"
+          if [[ -n "${INPUT_VER}" ]]; then
+            version_name="${INPUT_VER#v}"
+          else
+            base_version="$(sed -nE 's/^val baseVersion = "([^"]+)"/\1/p' app/build.gradle.kts | head -n 1)"
+            if [[ -z "${base_version}" ]]; then
+              echo "::error::Could not parse baseVersion from app/build.gradle.kts."
+              exit 1
+            fi
+            latest_tag="$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-ci.*' HEAD 2>/dev/null || true)"
+            if [[ -n "${latest_tag}" ]]; then
+              ci_count="$(git rev-list --count "${latest_tag}..HEAD")"
+            else
+              ci_count="${total}"
+            fi
+            if [[ "${ci_count}" -gt 0 ]]; then
+              version_name="${base_version}-ci.${ci_count}.${sha}"
+            else
+              version_name="${base_version}"
+            fi
+          fi
+          if [[ ! "${version_name}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-ci\.[0-9]+(\.[0-9a-fA-F]+)?)?$ ]]; then
+            echo "::error::Invalid version_name '${version_name}'. Expected X.Y.Z or X.Y.Z-ci.<n>.<sha>."
+            exit 1
+          fi
+          if [[ "${version_name}" == *-ci.* ]]; then
+            is_prerelease="true"
+          else
+            is_prerelease="false"
+          fi
+          echo "version_name=${version_name}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${version_name}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${is_prerelease}" >> "${GITHUB_OUTPUT}"
+
+      - name: Decode release keystore
         id: sign
-        if: github.event_name == 'workflow_dispatch'
+        if: env.BUILD_MODE == 'release-signed'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -66,40 +136,74 @@ jobs:
           if [[ -n "${cleaned_b64}" && "${cleaned_b64}" != "REPLACE_ME" && -n "${KEYSTORE_PASSWORD:-}" && "${KEYSTORE_PASSWORD}" != "REPLACE_ME" && -n "${KEY_ALIAS:-}" && "${KEY_ALIAS}" != "REPLACE_ME" && -n "${KEY_PASSWORD:-}" && "${KEY_PASSWORD}" != "REPLACE_ME" ]]; then
             printf '%s' "${cleaned_b64}" | base64 -d > "${RUNNER_TEMP}/release.jks"
             if [[ -s "${RUNNER_TEMP}/release.jks" ]]; then
+              if ! keytool_out="$(keytool -list -v -keystore "${RUNNER_TEMP}/release.jks" -storepass:env KEYSTORE_PASSWORD -alias "${KEY_ALIAS}" 2>&1)"; then
+                echo "::error::Failed to verify release keystore credentials/alias."
+                rm -f "${RUNNER_TEMP}/release.jks"
+                exit 1
+              fi
               keystore_file="${RUNNER_TEMP}/release.jks"
-              echo "Release keystore SHA-1 fingerprint (register in Google Cloud Console OAuth Android Client ID):"
-              keytool -list -v -keystore "${keystore_file}" -storepass "${KEYSTORE_PASSWORD}" -alias "${KEY_ALIAS}" | grep "SHA1:" || true
+              echo "Release keystore verified (SHA-1 / SHA-256):"
+              printf '%s\n' "${keytool_out}" | grep -E "SHA1:|SHA256:" || true
             else
               rm -f "${RUNNER_TEMP}/release.jks"
             fi
           fi
-          if [[ "${BUILD_MODE}" == "release-signed" && -z "${keystore_file}" ]]; then
+          if [[ -z "${keystore_file}" ]]; then
             echo "::error::release-signed requires all 4 ANDROID_KEYSTORE_* / KEY_* GitHub Secrets."
             exit 1
           fi
           echo "keystore_file=${keystore_file}" >> "${GITHUB_OUTPUT}"
 
-      - name: Run unit tests & build APK
+      - name: Run unit tests & build APK (signed release)
+        if: env.BUILD_MODE == 'release-signed'
         env:
-          APP_VERSION_NAME: ${{ inputs.version_name || '' }}
+          APP_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
           KEYSTORE_FILE: ${{ steps.sign.outputs.keystore_file }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle --no-daemon --console=plain testDebugUnitTest assembleRelease
+
+      - name: Run unit tests & build APK (unsigned/debug)
+        if: env.BUILD_MODE != 'release-signed'
+        env:
+          APP_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
-            gradle --no-daemon --console=plain testDebugUnitTest
-          elif [[ "${BUILD_MODE}" == "debug" ]]; then
+          if [[ "${BUILD_MODE}" == "debug" ]]; then
             gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
-          elif [[ "${BUILD_MODE}" == "release-signed" ]]; then
-            gradle --no-daemon --console=plain testDebugUnitTest assembleRelease
           else
             gradle --no-daemon --console=plain testDebugUnitTest assembleRelease -PallowDebugSigning=true
           fi
 
+      - name: Remove temporary release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks"
+
+      - name: Package APK & SHA-256 checksum
+        if: env.BUILD_MODE == 'release-signed' && inputs.publish_release == true
+        id: pkg
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [[ ${#apks[@]} -eq 0 ]]; then
+            echo "::error::No release APK found."
+            exit 1
+          fi
+          out_dir="${RUNNER_TEMP}/release-out"
+          mkdir -p "${out_dir}"
+          apk_name="BukuKas-v${VERSION_NAME}.apk"
+          cp "${apks[0]}" "${out_dir}/${apk_name}"
+          (cd "${out_dir}" && sha256sum "${apk_name}" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          cat "${out_dir}/SHA256SUMS.txt"
+          echo "out_dir=${out_dir}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=${apk_name}" >> "${GITHUB_OUTPUT}"
+
       - name: Upload APK
-        if: github.event_name == 'workflow_dispatch'
+        if: env.BUILD_MODE != 'release-signed' || inputs.publish_release != true
         uses: actions/upload-artifact@v4
         with:
           name: buku-kas-${{ env.BUILD_MODE }}-apk
@@ -108,8 +212,16 @@ jobs:
             app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - name: Upload release package for publish job
+        if: env.BUILD_MODE == 'release-signed' && inputs.publish_release == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: buku-kas-release-pkg
+          path: ${{ steps.pkg.outputs.out_dir }}/*
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Upload Room schemas
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: room-schemas
@@ -119,48 +231,46 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    if: inputs.build_mode == 'release-signed' && inputs.publish_release == true
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Download APK artifact
+      - name: Download release package
         uses: actions/download-artifact@v4
         with:
-          name: buku-kas-${{ inputs.build_mode }}-apk
-          path: dist
+          name: buku-kas-release-pkg
+          path: ${{ runner.temp }}/release-pkg
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release (CI or Stable)
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          BUILD_MODE: ${{ inputs.build_mode }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          TARGET_SHA: ${{ github.sha }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
+          APK_NAME: ${{ needs.build.outputs.apk_name }}
+          PKG_DIR: ${{ runner.temp }}/release-pkg
         run: |
           set -euo pipefail
-          if [[ "${BUILD_MODE}" != "release-signed" || -z "${VERSION_NAME}" ]]; then
-            echo "::error::publish_release requires build_mode=release-signed and non-blank version_name."
-            exit 1
-          fi
-          tag="v${VERSION_NAME#v}"
-          apk_src="$(find dist -name '*.apk' | head -n1)"
-          if [[ -z "${apk_src}" ]]; then
-            echo "::error::APK artifact not found."
-            exit 1
-          fi
-          mkdir -p release
-          apk_name="BukuKas-${tag}.apk"
-          cp "${apk_src}" "release/${apk_name}"
-          (cd release && sha256sum "${apk_name}" > SHA256SUMS.txt)
-          digest="$(awk '{print $1}' release/SHA256SUMS.txt)"
-          notes="$(printf 'Rilis stabil Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- Perbaikan penomoran CI agar tidak menawarkan tag rilis lama sebagai update dan counter -ci.<n> reset ke 1 setiap naik tag.\n- Perbaikan kunci cetak Bluetooth (printMutex) saat dialog nota ditutup di tengah proses cetak dan serialisasi antrean cetak.\n- Sinkronisasi Google Drive lebih aman (dedup upload snapshot, deteksi perubahan mid-upload, rotasi harian zona waktu lokal, dan cache file sementara saat restore Drive).\n- Perbaikan urutan data pelanggan berulang (termasuk waktu sama), kedip tanggal di Riwayat, input desimal Indonesia (,00), keamanan preset saat ulang setup wizard, dan pencarian nama APK mentah di SHA256SUMS.txt.\n- SHA-256: %s' "${tag}" "${digest}")"
-          if gh release view "${tag}" >/dev/null 2>&1; then
-            gh release upload "${tag}" "release/${apk_name}" release/SHA256SUMS.txt --clobber
-            gh release edit "${tag}" --notes "${notes}"
+          (cd "${PKG_DIR}" && sha256sum -c SHA256SUMS.txt)
+          digest="$(awk '{print $1}' "${PKG_DIR}/SHA256SUMS.txt")"
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            args=(--target "${GITHUB_SHA}" --title "Buku Kas CI ${VERSION_NAME}" --prerelease --generate-notes)
           else
-            gh release create "${tag}" "release/${apk_name}" release/SHA256SUMS.txt \
-              --target "${TARGET_SHA}" \
-              --title "Buku Kas ${tag}" \
-              --notes "${notes}"
+            notes="$(printf 'Rilis stabil Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- Perbaikan penomoran CI agar tidak menawarkan tag rilis lama sebagai update dan counter -ci.<n> reset ke 1 setiap naik tag.\n- Perbaikan kunci cetak Bluetooth (printMutex) saat dialog nota ditutup di tengah proses cetak dan serialisasi antrean cetak.\n- Sinkronisasi Google Drive lebih aman (dedup upload snapshot, deteksi perubahan mid-upload, rotasi harian zona waktu lokal, dan cache file sementara saat restore Drive).\n- Perbaikan urutan data pelanggan berulang (termasuk waktu sama), kedip tanggal di Riwayat, input desimal Indonesia (,00), keamanan preset saat ulang setup wizard, dan pencarian nama APK mentah di SHA256SUMS.txt.\n- SHA-256: %s' "${TAG}" "${digest}")"
+            args=(--target "${GITHUB_SHA}" --title "Buku Kas ${TAG}" --notes "${notes}")
+          fi
+          if existing_sha="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json targetCommitish -q .targetCommitish 2>/dev/null)"; then
+            if [[ "${IS_PRERELEASE}" != "true" ]]; then
+              echo "::error::Stable release ${TAG} already exists; refusing to overwrite."
+              exit 1
+            fi
+            if [[ -n "${existing_sha}" && "${existing_sha}" != "${GITHUB_SHA}" ]]; then
+              echo "::error::Existing CI release ${TAG} points to ${existing_sha}, not ${GITHUB_SHA}."
+              exit 1
+            fi
+            gh release upload "${TAG}" "${PKG_DIR}/${APK_NAME}" "${PKG_DIR}/SHA256SUMS.txt" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" "${PKG_DIR}/${APK_NAME}" "${PKG_DIR}/SHA256SUMS.txt" --repo "${GITHUB_REPOSITORY}" "${args[@]}"
           fi

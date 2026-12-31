@@ -35,7 +35,7 @@ val gitShortSha = runCatching {
 val latestTag = runCatching {
     val exec = providers.exec {
         workingDir(rootProject.projectDir)
-        commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD")
+        commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "*-ci.*", "HEAD")
         isIgnoreExitValue = true
     }
     if (exec.result.get().exitValue == 0) {

@@ -82,6 +82,7 @@ import id.kas.buku.ui.theme.tabular
 import id.kas.buku.ui.viewmodels.SettingsViewModel
 import id.kas.buku.updater.AppUpdater
 import id.kas.buku.updater.InstallResult
+import id.kas.buku.updater.UpdateChannel
 import id.kas.buku.util.BluetoothThermalPrinter
 import id.kas.buku.util.Formatters
 import id.kas.buku.util.PairedPrinter
@@ -732,11 +733,33 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.ledgerColors.mutedText,
                 )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Jalur pembaruan",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.ledgerColors.mutedText,
+                )
+                Spacer(Modifier.height(6.dp))
+                SegmentedTabs(
+                    items = UpdateChannel.entries,
+                    selected = profile.updateChannel,
+                    label = { it.label },
+                    onSelect = viewModel::setUpdateChannel,
+                )
+                if (profile.updateChannel == UpdateChannel.CI) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Prerelease CI. Kembali ke Stabil menunggu rilis stabil lebih baru.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.ledgerColors.mutedText,
+                    )
+                }
                 val info = updateState.info
                 if (info != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "Tersedia versi ${info.versionName}" +
+                            (if (info.isPrerelease) " (CI)" else "") +
                             if (info.apkSizeBytes > 0L) " · ${Formatters.formatBytes(info.apkSizeBytes.toString())}" else "",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.primary,
