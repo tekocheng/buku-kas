@@ -18,6 +18,7 @@ import id.kas.buku.data.RestoreMode
 import id.kas.buku.data.ServiceEntity
 import id.kas.buku.data.ShopPrefs
 import id.kas.buku.data.ShopProfile
+import id.kas.buku.updater.UpdateInfo
 import id.kas.buku.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,14 +27,28 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class SettingsStatus(
     val busy: Boolean = false,
+    val message: String? = null,
+    val isError: Boolean = false,
+)
+
+data class UpdateUiState(
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val info: UpdateInfo? = null,
+    val downloadedApk: File? = null,
+    val upToDate: Boolean = false,
     val message: String? = null,
     val isError: Boolean = false,
 )
@@ -46,6 +61,13 @@ class SettingsViewModel(
     private val onClearCloudDirty: () -> Unit = {},
     private val onScheduleDriveSync: () -> Unit = {},
     private val onCancelDriveSync: () -> Unit = {},
+    val currentVersion: String = "1.0.1",
+    private val onCheckUpdate: suspend () -> Result<UpdateInfo?> = { Result.success(null) },
+    private val onDownloadUpdate: suspend (UpdateInfo, (Long, Long) -> Unit) -> Result<File> =
+        { _, _ -> Result.failure(IllegalStateException("Updater belum tersedia.")) },
+    private val onUpdateFound: (UpdateInfo?) -> Unit = {},
+    private val onReopenSetupWizard: () -> Unit = {},
+    availableUpdateFlow: StateFlow<UpdateInfo?>? = null,
 ) : ViewModel() {
     private val serviceDao = database.serviceDao()
     private val txDao = database.transactionDao()
@@ -57,6 +79,12 @@ class SettingsViewModel(
     private val _status = MutableStateFlow(SettingsStatus())
     val status: StateFlow<SettingsStatus> = _status.asStateFlow()
 
+    private val _updateState = MutableStateFlow(UpdateUiState())
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private val _pendingInstallApk = MutableStateFlow<File?>(null)
+    val pendingInstallApk: StateFlow<File?> = _pendingInstallApk.asStateFlow()
+
     private val _pendingBackup = MutableStateFlow<BackupPreview?>(null)
     val pendingBackup: StateFlow<BackupPreview?> = _pendingBackup.asStateFlow()
 
@@ -67,6 +95,118 @@ class SettingsViewModel(
     val pendingShareIntent: StateFlow<Intent?> = _pendingShareIntent.asStateFlow()
 
     private val stampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.US)
+
+    init {
+        availableUpdateFlow?.let { flow ->
+            viewModelScope.launch {
+                flow.collect { info ->
+                    if (info != null && _updateState.value.info == null && !_updateState.value.checking) {
+                        _updateState.update { it.copy(info = info, upToDate = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun checkForUpdate() {
+        val current = _updateState.value
+        if (current.checking || current.downloading) return
+        _updateState.update {
+            it.copy(checking = true, upToDate = false, message = null, isError = false)
+        }
+        viewModelScope.launch {
+            try {
+                onCheckUpdate()
+                    .onSuccess { info ->
+                        shopPrefs.update { it.copy(lastUpdateCheckEpochMs = System.currentTimeMillis()) }
+                        onUpdateFound(info)
+                        _updateState.update {
+                            it.copy(
+                                checking = false,
+                                info = info,
+                                downloadedApk = if (info?.tagName == it.info?.tagName) it.downloadedApk else null,
+                                upToDate = info == null,
+                                message = if (info == null) "Aplikasi sudah versi terbaru (v$currentVersion)." else null,
+                                isError = false,
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _updateState.update {
+                            it.copy(
+                                checking = false,
+                                message = err.message ?: "Gagal memeriksa pembaruan.",
+                                isError = true,
+                            )
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+    }
+
+    fun downloadOrInstallUpdate() {
+        val current = _updateState.value
+        if (current.downloading || current.checking) return
+        val existingApk = current.downloadedApk
+        if (existingApk != null && existingApk.isFile) {
+            _pendingInstallApk.value = existingApk
+            return
+        }
+        val info = current.info ?: return
+        _updateState.update {
+            it.copy(
+                downloading = true,
+                downloadedBytes = 0L,
+                totalBytes = info.apkSizeBytes,
+                message = "Mengunduh pembaruan...",
+                isError = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                onDownloadUpdate(info) { downloaded, total ->
+                    _updateState.update {
+                        it.copy(downloadedBytes = downloaded, totalBytes = total)
+                    }
+                }.onSuccess { apkFile ->
+                    _updateState.update {
+                        it.copy(
+                            downloading = false,
+                            downloadedApk = apkFile,
+                            message = "APK terverifikasi SHA-256. Membuka pemasang...",
+                            isError = false,
+                        )
+                    }
+                    _pendingInstallApk.value = apkFile
+                }.onFailure { err ->
+                    _updateState.update {
+                        it.copy(
+                            downloading = false,
+                            message = err.message ?: "Gagal mengunduh pembaruan.",
+                            isError = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _updateState.update { it.copy(downloading = false, message = null) }
+                throw e
+            }
+        }
+    }
+
+    fun consumePendingInstallApk() {
+        _pendingInstallApk.value = null
+    }
+
+    fun showUpdateMessage(message: String, isError: Boolean = false) {
+        _updateState.update { it.copy(message = message, isError = isError) }
+    }
+
+    fun reopenSetupWizard() {
+        onReopenSetupWizard()
+    }
 
     fun saveShopProfile(name: String, address: String, phone: String, footer: String) {
         shopPrefs.update {

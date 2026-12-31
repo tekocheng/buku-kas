@@ -3,6 +3,8 @@ package id.kas.buku.ui.screens
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -35,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +81,8 @@ import id.kas.buku.ui.icons.AppIcons
 import id.kas.buku.ui.theme.ledgerColors
 import id.kas.buku.ui.theme.tabular
 import id.kas.buku.ui.viewmodels.SettingsViewModel
+import id.kas.buku.updater.AppUpdater
+import id.kas.buku.updater.InstallResult
 import id.kas.buku.util.BluetoothThermalPrinter
 import id.kas.buku.util.Formatters
 import id.kas.buku.util.PairedPrinter
@@ -93,9 +99,29 @@ fun SettingsScreen(
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val services by viewModel.allServices.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val pendingInstallApk by viewModel.pendingInstallApk.collectAsStateWithLifecycle()
     val pendingBackup by viewModel.pendingBackup.collectAsStateWithLifecycle()
     val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
     val pendingShareIntent by viewModel.pendingShareIntent.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingInstallApk) {
+        val apkFile = pendingInstallApk ?: return@LaunchedEffect
+        viewModel.consumePendingInstallApk()
+        when (val result = AppUpdater.installApk(context, apkFile)) {
+            InstallResult.Launched ->
+                viewModel.showUpdateMessage("Pemasang APK dibuka. Ikuti konfirmasi Android.")
+            is InstallResult.NeedsInstallPermission -> {
+                try {
+                    context.startActivity(result.settingsIntent)
+                    viewModel.showUpdateMessage("Izinkan instalasi dari Buku Kas, lalu ketuk Pasang APK lagi.")
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.showUpdateMessage("Buka Setelan Android untuk mengizinkan instalasi APK.", isError = true)
+                }
+            }
+            is InstallResult.Failed -> viewModel.showUpdateMessage(result.message, isError = true)
+        }
+    }
 
     LaunchedEffect(pendingShareIntent) {
         val intent = pendingShareIntent ?: return@LaunchedEffect
@@ -723,15 +749,149 @@ fun SettingsScreen(
         }
 
         item {
-            Text(
-                text = "Buku Kas $versionLabel · Data tersimpan lokal di perangkat",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.ledgerColors.mutedText,
-                textAlign = TextAlign.Center,
+            LedgerCard {
+                SectionLabel("Pembaruan aplikasi")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Versi terpasang: $versionLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.ledgerColors.mutedText,
+                )
+                val info = updateState.info
+                if (info != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Tersedia versi ${info.versionName}" +
+                            if (info.apkSizeBytes > 0L) " · ${Formatters.formatBytes(info.apkSizeBytes.toString())}" else "",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (info.notes.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = info.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.ledgerColors.mutedText,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (updateState.downloading) {
+                    Spacer(Modifier.height(10.dp))
+                    val total = updateState.totalBytes
+                    if (total > 0L) {
+                        val progress = (updateState.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${Formatters.formatBytes(updateState.downloadedBytes.toString())} / ${Formatters.formatBytes(total.toString())}",
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.ledgerColors.mutedText,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                    }
+                }
+                if (updateState.message != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = updateState.message.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateState.isError) MaterialTheme.ledgerColors.expense else MaterialTheme.ledgerColors.income,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                val canAutoInstall = info != null && info.apkDownloadUrl != null && info.expectedSha256 != null
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (updateState.downloadedApk != null || canAutoInstall) {
+                        Button(
+                            onClick = viewModel::downloadOrInstallUpdate,
+                            enabled = !updateState.downloading && !updateState.checking,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                when {
+                                    updateState.downloading -> "Mengunduh..."
+                                    updateState.downloadedApk != null -> "Pasang APK"
+                                    else -> "Unduh & pasang"
+                                },
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = viewModel::checkForUpdate,
+                            enabled = !updateState.checking && !updateState.downloading,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(if (updateState.checking) "Memeriksa..." else "Cek pembaruan")
+                        }
+                    }
+                    if (info != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl))
+                                try {
+                                    context.startActivity(browserIntent)
+                                } catch (_: ActivityNotFoundException) {
+                                    viewModel.showUpdateMessage("Tidak ada browser untuk membuka halaman rilis.", isError = true)
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text("Halaman rilis")
+                        }
+                    }
+                }
+                if ((updateState.downloadedApk != null || canAutoInstall) && !updateState.downloading) {
+                    TextButton(
+                        onClick = viewModel::checkForUpdate,
+                        enabled = !updateState.checking,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text(if (updateState.checking) "Memeriksa..." else "Cek ulang")
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Buku Kas $versionLabel · Data tersimpan lokal di perangkat",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.ledgerColors.mutedText,
+                    textAlign = TextAlign.Center,
+                )
+                TextButton(
+                    onClick = viewModel::reopenSetupWizard,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                ) {
+                    Text("Ulangi panduan awal")
+                }
+            }
         }
     }
 

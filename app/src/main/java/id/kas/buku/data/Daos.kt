@@ -73,6 +73,9 @@ interface TransactionDao {
     )
     fun observeRecentPlates(): Flow<List<String>>
 
+    @Query("SELECT COUNT(*) FROM transactions")
+    suspend fun count(): Int
+
     @Query("SELECT * FROM transactions ORDER BY createdAtEpochMs ASC, id ASC")
     suspend fun getAllOrdered(): List<TransactionEntity>
 

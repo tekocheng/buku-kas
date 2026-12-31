@@ -20,6 +20,8 @@ data class ShopProfile(
     val lastCloudError: String = "",
     val cloudDirty: Boolean = false,
     val dataRevision: Long = 0L,
+    val setupCompleted: Boolean = false,
+    val lastUpdateCheckEpochMs: Long = 0L,
 ) {
     val lineWidthChars: Int get() = if (paperWidthMm >= 80) 48 else 32
 
@@ -54,6 +56,8 @@ class ShopPrefs(context: Context) {
             .putString(KEY_LAST_CLOUD_ERROR, next.lastCloudError.trim())
             .putBoolean(KEY_CLOUD_DIRTY, next.cloudDirty)
             .putLong(KEY_DATA_REVISION, next.dataRevision.coerceAtLeast(0L))
+            .putBoolean(KEY_SETUP_COMPLETED, next.setupCompleted)
+            .putLong(KEY_LAST_UPDATE_CHECK, next.lastUpdateCheckEpochMs.coerceAtLeast(0L))
             .apply()
         _profile.value = read()
     }
@@ -73,6 +77,8 @@ class ShopPrefs(context: Context) {
         lastCloudError = prefs.getString(KEY_LAST_CLOUD_ERROR, "").orEmpty(),
         cloudDirty = prefs.getBoolean(KEY_CLOUD_DIRTY, false),
         dataRevision = prefs.getLong(KEY_DATA_REVISION, 0L),
+        setupCompleted = prefs.getBoolean(KEY_SETUP_COMPLETED, false),
+        lastUpdateCheckEpochMs = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L),
     )
 
     private companion object {
@@ -90,5 +96,7 @@ class ShopPrefs(context: Context) {
         const val KEY_LAST_CLOUD_ERROR = "last_cloud_error"
         const val KEY_CLOUD_DIRTY = "cloud_dirty"
         const val KEY_DATA_REVISION = "data_revision"
+        const val KEY_SETUP_COMPLETED = "setup_completed"
+        const val KEY_LAST_UPDATE_CHECK = "last_update_check_epoch_ms"
     }
 }

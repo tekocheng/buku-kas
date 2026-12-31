@@ -30,3 +30,14 @@
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# Keep in-app updater kotlinx.serialization DTOs under R8.
+-keep,includedescriptorclasses class id.kas.buku.updater.**$$serializer { *; }
+-keepclassmembers class id.kas.buku.updater.** {
+    *** Companion;
+}
+-keepclasseswithmembers class id.kas.buku.updater.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class id.kas.buku.updater.GitHubReleaseDto { *; }
+-keep class id.kas.buku.updater.GitHubAssetDto { *; }
