@@ -8,7 +8,7 @@ Aplikasi Android pencatatan kas offline untuk usaha kecil tanpa komputer kasir (
 
 ## Unduh
 
-Ambil `BukuKas-v1.0.0.apk` (1,63 MB, R8 release-signed) dan `SHA256SUMS.txt` dari [Releases](https://github.com/tekocheng/buku-kas/releases/latest).
+Ambil `BukuKas-v1.0.1.apk` (1,68 MB, R8 release-signed) dan `SHA256SUMS.txt` dari [Releases](https://github.com/tekocheng/buku-kas/releases/latest).
 
 ## Fitur
 

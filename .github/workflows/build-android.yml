@@ -19,6 +19,10 @@ on:
         description: "Optional stable versionName override (e.g. 1.0.1); blank uses 1.0.1-ci.<n>.<sha>"
         type: string
         default: ""
+      publish_release:
+        description: "Publish GitHub Release with APK and SHA256SUMS.txt (requires release-signed and version_name)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -111,3 +115,51 @@ jobs:
           name: room-schemas
           path: app/schemas/**
           if-no-files-found: warn
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: buku-kas-${{ inputs.build_mode }}-apk
+          path: dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_MODE: ${{ inputs.build_mode }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${BUILD_MODE}" != "release-signed" || -z "${VERSION_NAME}" ]]; then
+            echo "::error::publish_release requires build_mode=release-signed and non-blank version_name."
+            exit 1
+          fi
+          tag="v${VERSION_NAME#v}"
+          apk_src="$(find dist -name '*.apk' | head -n1)"
+          if [[ -z "${apk_src}" ]]; then
+            echo "::error::APK artifact not found."
+            exit 1
+          fi
+          mkdir -p release
+          apk_name="BukuKas-${tag}.apk"
+          cp "${apk_src}" "release/${apk_name}"
+          (cd release && sha256sum "${apk_name}" > SHA256SUMS.txt)
+          digest="$(awk '{print $1}' release/SHA256SUMS.txt)"
+          notes="$(printf 'Rilis stabil Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- In-app updater GitHub Releases dengan allowlist host HTTPS, batas ukuran 50 MB, dan verifikasi SHA-256 wajib.\n- Setup wizard 3 langkah (profil usaha, 20 template UMKM, lebar kertas thermal).\n- Perbaikan sync Google Drive, Room schema v2 + index serviceId, batas baca backup, printer thermal auto-cutter opsional, saldo laci tunai, aksesibilitas, dan mode gelap cold start.\n- SHA-256: %s' "${tag}" "${digest}")"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" "release/${apk_name}" release/SHA256SUMS.txt --clobber
+          else
+            gh release create "${tag}" "release/${apk_name}" release/SHA256SUMS.txt \
+              --target "${TARGET_SHA}" \
+              --title "Buku Kas ${tag}" \
+              --notes "${notes}"
+          fi
