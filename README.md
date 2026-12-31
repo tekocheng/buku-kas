@@ -8,7 +8,7 @@ Aplikasi Android pencatatan kas offline untuk usaha kecil tanpa komputer kasir (
 
 ## Unduh
 
-Ambil `BukuKas-v1.0.1.apk` (1,68 MB, R8 release-signed) dan `SHA256SUMS.txt` dari [Releases](https://github.com/tekocheng/buku-kas/releases/latest).
+Ambil `BukuKas-v1.0.2.apk` (R8 release-signed) dan `SHA256SUMS.txt` dari [Releases](https://github.com/tekocheng/buku-kas/releases/latest).
 
 ## Fitur
 
@@ -49,8 +49,8 @@ Tombol sync Google Drive memerlukan keystore rilis tetap dan OAuth Client ID And
 
 ## Skema versi
 
-- Rilis stabil memakai `1.0.1` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
-- Build CI/commit menghasilkan `1.0.2-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
+- Rilis stabil memakai `1.0.2` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
+- Build CI/commit menghasilkan `1.0.2-ci.<commit_sejak_tag_terakhir>.<short_sha>` (reset ke `1` setiap naik tag `v*` baru), dengan `versionCode = <total_commit>` yang tetap naik.
 
 ## Build & test
 

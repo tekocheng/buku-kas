@@ -32,10 +32,40 @@ val gitShortSha = runCatching {
     }
 }.getOrNull()
 
+val latestTag = runCatching {
+    val exec = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asBytes.get().toString(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+}.getOrNull()
+
+val ciBuildNumber = if (latestTag != null) {
+    runCatching {
+        val exec = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-list", "--count", "$latestTag..HEAD")
+            isIgnoreExitValue = true
+        }
+        if (exec.result.get().exitValue == 0) {
+            exec.standardOutput.asBytes.get().toString(Charsets.UTF_8).trim().toIntOrNull()
+        } else {
+            null
+        }
+    }.getOrNull() ?: gitCommitCount
+} else {
+    gitCommitCount
+}
+
 val baseVersion = "1.0.2"
 val resolvedVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: gitCommitCount
 val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-    ?: if (gitShortSha != null) "$baseVersion-ci.$gitCommitCount.$gitShortSha" else baseVersion
+    ?: if (gitShortSha != null && ciBuildNumber > 0) "$baseVersion-ci.$ciBuildNumber.$gitShortSha" else baseVersion
 
 android {
     namespace = "id.kas.buku"
