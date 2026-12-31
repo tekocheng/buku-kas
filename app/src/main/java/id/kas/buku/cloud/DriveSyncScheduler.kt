@@ -20,8 +20,6 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import id.kas.buku.BukuKasApp
-import id.kas.buku.data.BackupCodec
-import id.kas.buku.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -155,23 +153,7 @@ class DriveBackupWorker(
         }
 
         return try {
-            val revisionAtStart = prefs.profile.value.dataRevision
-            val currentProfile = prefs.profile.value
-            val services = app.database.serviceDao().getAll()
-            val transactions = app.database.transactionDao().getAllOrdered()
-            val json = BackupCodec.encodeJson(services, transactions, shopProfile = currentProfile)
-            val fileName = "buku-kas-${Formatters.formatFileStamp()}.json"
-            DriveRestClient.uploadSnapshotAndRotate(token, fileName, json)
-            prefs.update {
-                it.copy(
-                    lastCloudSyncEpochMs = System.currentTimeMillis(),
-                    lastCloudError = "",
-                    cloudDirty = it.dataRevision != revisionAtStart,
-                )
-            }
-            if (prefs.profile.value.cloudDirty) {
-                DriveSyncScheduler.enqueueDebouncedSync(applicationContext, followUp = true)
-            }
+            app.uploadDriveSnapshot(token)
             Result.success()
         } catch (e: CancellationException) {
             throw e

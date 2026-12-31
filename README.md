@@ -50,7 +50,7 @@ Tombol sync Google Drive memerlukan keystore rilis tetap dan OAuth Client ID And
 ## Skema versi
 
 - Rilis stabil memakai `1.0.1` (override lewat env `APP_VERSION_NAME` dan `APP_VERSION_CODE`).
-- Build CI/commit menghasilkan `1.0.1-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
+- Build CI/commit menghasilkan `1.0.2-ci.<nomor_commit>.<short_sha>` dengan `versionCode = <nomor_commit>`.
 
 ## Build & test
 

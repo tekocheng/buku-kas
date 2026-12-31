@@ -2,8 +2,10 @@ package id.kas.buku
 
 import android.app.Application
 import androidx.room.withTransaction
+import id.kas.buku.cloud.DriveRestClient
 import id.kas.buku.cloud.DriveSyncScheduler
 import id.kas.buku.data.AppDatabase
+import id.kas.buku.data.BackupCodec
 import id.kas.buku.data.BackupStorage
 import id.kas.buku.data.BusinessTemplate
 import id.kas.buku.data.BusinessTemplates
@@ -11,6 +13,7 @@ import id.kas.buku.data.ShopPrefs
 import id.kas.buku.updater.AppUpdater
 import id.kas.buku.updater.UpdateInfo
 import id.kas.buku.util.BluetoothThermalPrinter
+import id.kas.buku.util.Formatters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +56,33 @@ class BukuKasApp : Application() {
         shopPrefs.update {
             it.copy(cloudDirty = false, lastCloudError = "")
         }
+    }
+
+    suspend fun uploadDriveSnapshot(accessToken: String, enableSync: Boolean = false): Int? {
+        val startProfile = shopPrefs.profile.value
+        val revisionAtStart = startProfile.dataRevision
+        val kept = withContext(Dispatchers.IO) {
+            val services = database.serviceDao().getAll()
+            val transactions = database.transactionDao().getAllOrdered()
+            val json = BackupCodec.encodeJson(services, transactions, shopProfile = startProfile)
+            val fileName = "buku-kas-${Formatters.formatFileStamp()}.json"
+            DriveRestClient.uploadSnapshotAndRotate(accessToken, fileName, json)
+        }
+        shopPrefs.update {
+            it.copy(
+                driveSyncEnabled = if (enableSync) true else it.driveSyncEnabled,
+                lastCloudSyncEpochMs = System.currentTimeMillis(),
+                lastCloudError = "",
+                cloudDirty = it.dataRevision != revisionAtStart,
+            )
+        }
+        if (enableSync && !startProfile.driveSyncEnabled) {
+            DriveSyncScheduler.scheduleDailySync(this)
+        }
+        if (shopPrefs.profile.value.driveSyncEnabled && shopPrefs.profile.value.cloudDirty) {
+            DriveSyncScheduler.enqueueDebouncedSync(this, followUp = true)
+        }
+        return kept
     }
 
     private suspend fun hasExistingUserData(): Boolean {
@@ -141,17 +171,18 @@ class BukuKasApp : Application() {
         if (!printMutex.tryLock()) {
             return Result.failure(IOException("Sedang mencetak nota lain. Tunggu sebentar."))
         }
-        return try {
-            appScope.async {
+        // Release printMutex inside appScope so dismissing the dialog mid-print cannot start an overlapping socket.
+        return appScope.async {
+            try {
                 BluetoothThermalPrinter.printText(
                     context = this@BukuKasApp,
                     printerAddress = printerAddress,
                     receiptText = receiptText,
                     cutPaper = cutPaper,
                 )
-            }.await()
-        } finally {
-            printMutex.unlock()
-        }
+            } finally {
+                printMutex.unlock()
+            }
+        }.await()
     }
 }

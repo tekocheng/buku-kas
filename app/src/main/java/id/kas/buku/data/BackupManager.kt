@@ -93,8 +93,7 @@ data class RestoreResult(
 )
 
 data class BackupPreview(
-    val uri: Uri?,
-    val rawJson: String?,
+    val uri: Uri,
     val label: String,
     val serviceCount: Int,
     val transactionCount: Int,
@@ -289,17 +288,8 @@ class BackupStorage(
             ExportFormat.JSON -> BackupCodec.encodeJson(services, transactions, shopProfile = shopPrefs?.profile?.value)
             ExportFormat.CSV -> BackupCodec.encodeCsv(transactions)
         }
-        val nowMs = System.currentTimeMillis()
-        val exportDir = File(context.cacheDir, "exports").apply {
-            if (exists()) {
-                // Only prune stale exports so an in-flight share target can finish reading its URI.
-                listFiles()?.filter { nowMs - it.lastModified() > ONE_HOUR_MS }?.forEach { it.delete() }
-            } else {
-                mkdirs()
-            }
-        }
         val prefix = if (format == ExportFormat.JSON) "buku-kas" else "laporan-kas"
-        val file = File(exportDir, "$prefix-${Formatters.formatFileStamp()}.${format.extension}")
+        val file = File(ensureExportsDir(), "$prefix-${Formatters.formatFileStamp()}.${format.extension}")
         file.writeText(content, Charsets.UTF_8)
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -314,31 +304,42 @@ class BackupStorage(
     }
 
     suspend fun inspectBackup(uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
-        val raw = readUtf8(uri)
-        inspectJsonString(raw = raw, label = "File lokal", uri = uri)
+        val payload = BackupCodec.decodeAndValidate(readUtf8(uri))
+        BackupPreview(
+            uri = uri,
+            label = "File lokal",
+            serviceCount = payload.services.size,
+            transactionCount = payload.transactions.size,
+        )
     }
 
-    fun inspectJsonString(
-        raw: String,
-        label: String,
-        uri: Uri? = null,
-        fromDrive: Boolean = false,
-    ): BackupPreview {
+    suspend fun inspectDriveBackup(raw: String, label: String): BackupPreview = withContext(Dispatchers.IO) {
         val payload = BackupCodec.decodeAndValidate(raw)
-        return BackupPreview(
-            uri = uri,
-            rawJson = if (uri == null) raw else null,
+        val file = File(ensureExportsDir(), "drive-restore-${Formatters.formatFileStamp()}.json")
+        file.writeText(raw, Charsets.UTF_8)
+        BackupPreview(
+            uri = Uri.fromFile(file),
             label = label,
             serviceCount = payload.services.size,
             transactionCount = payload.transactions.size,
-            fromDrive = fromDrive,
+            fromDrive = true,
         )
     }
 
     suspend fun importPreview(preview: BackupPreview, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {
-        val raw = preview.rawJson ?: preview.uri?.let(::readUtf8)
-            ?: throw IllegalStateException("Sumber backup tidak ditemukan.")
-        importJsonString(raw, mode)
+        importJsonString(readUtf8(preview.uri), mode)
+    }
+
+    private fun ensureExportsDir(): File {
+        val nowMs = System.currentTimeMillis()
+        return File(context.cacheDir, "exports").apply {
+            if (exists()) {
+                // Only prune stale exports so an in-flight share target or pending restore can finish reading its URI.
+                listFiles()?.filter { nowMs - it.lastModified() > ONE_HOUR_MS }?.forEach { it.delete() }
+            } else {
+                mkdirs()
+            }
+        }
     }
 
     suspend fun importJsonString(raw: String, mode: RestoreMode): RestoreResult = withContext(Dispatchers.IO) {

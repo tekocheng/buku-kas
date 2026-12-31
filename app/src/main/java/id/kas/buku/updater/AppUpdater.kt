@@ -179,6 +179,7 @@ object AppUpdater {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_REDIRECTS = 5
+    private const val FALLBACK_VERSION_NAME = "1.0.2"
 
     @Suppress("DEPRECATION")
     fun currentVersionName(context: Context): String =
@@ -188,8 +189,8 @@ object AppUpdater {
             } else {
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            info.versionName.orEmpty().ifBlank { "1.0.1" }
-        }.getOrDefault("1.0.1")
+            info.versionName.orEmpty().ifBlank { FALLBACK_VERSION_NAME }
+        }.getOrDefault(FALLBACK_VERSION_NAME)
 
     suspend fun checkForUpdate(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         try {

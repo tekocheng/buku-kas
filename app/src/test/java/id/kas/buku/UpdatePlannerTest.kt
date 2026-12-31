@@ -12,6 +12,8 @@ class UpdatePlannerTest {
     @Test
     fun semVerComparisonHandlesStableCiAndDebugSuffixes() {
         assertTrue(UpdatePlanner.isNewerVersion("v1.0.2", "1.0.1"))
+        assertFalse(UpdatePlanner.isNewerVersion("v1.0.1", "1.0.2-ci.23.abc1234"))
+        assertTrue(UpdatePlanner.isNewerVersion("v1.0.2", "1.0.2-ci.23.abc1234"))
         assertTrue(UpdatePlanner.isNewerVersion("v1.0.1", "1.0.1-ci.20.abc1234"))
         assertTrue(UpdatePlanner.isNewerVersion("1.0.1-ci.21.def5678", "1.0.1-ci.20.abc1234-debug"))
         assertFalse(UpdatePlanner.isNewerVersion("v1.0.1", "1.0.1"))

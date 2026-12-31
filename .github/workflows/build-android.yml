@@ -16,7 +16,7 @@ on:
           - debug
         default: minified-preview
       version_name:
-        description: "Optional stable versionName override (e.g. 1.0.1); blank uses 1.0.1-ci.<n>.<sha>"
+        description: "Optional stable versionName override (e.g. 1.0.2); blank uses 1.0.2-ci.<n>.<sha>"
         type: string
         default: ""
       publish_release:

@@ -55,11 +55,12 @@ class HistoryViewModel(
             val range = DateRanges.forLocalDate(date)
             transactionDao.observeInRange(range.startMsInclusive, range.endMsExclusive)
         }
-        .combine(_filter) { items, f ->
-            val q = f.query.trim().lowercase()
+        // Exclude date from combine so Room emits the new day's rows without flashing the prior day.
+        .combine(_filter.map { Triple(it.type, it.method, it.query) }.distinctUntilChanged()) { items, (type, method, query) ->
+            val q = query.trim().lowercase()
             items.filter { tx ->
-                (f.type == null || tx.type == f.type) &&
-                    (f.method == null || tx.paymentMethod == f.method) &&
+                (type == null || tx.type == type) &&
+                    (method == null || tx.paymentMethod == method) &&
                     (
                         q.isEmpty() ||
                             tx.plateNumber.orEmpty().lowercase().contains(q) ||

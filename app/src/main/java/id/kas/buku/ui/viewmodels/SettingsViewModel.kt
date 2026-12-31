@@ -8,7 +8,6 @@ import androidx.room.withTransaction
 import id.kas.buku.cloud.DriveFileEntry
 import id.kas.buku.cloud.DriveRestClient
 import id.kas.buku.data.AppDatabase
-import id.kas.buku.data.BackupCodec
 import id.kas.buku.data.BackupPreview
 import id.kas.buku.data.BackupStorage
 import id.kas.buku.data.BusinessTemplate
@@ -56,10 +55,9 @@ class SettingsViewModel(
     private val backupStorage: BackupStorage,
     private val onDataChanged: () -> Unit = {},
     private val onClearCloudDirty: () -> Unit = {},
-    private val onScheduleDriveSync: () -> Unit = {},
-    private val onEnqueueFollowUpSync: () -> Unit = {},
+    private val onUploadDriveSnapshot: suspend (String) -> Int? = { null },
     private val onCancelDriveSync: () -> Unit = {},
-    val currentVersion: String = "1.0.1",
+    val currentVersion: String,
     private val onCheckUpdate: suspend () -> Result<UpdateInfo?> = { Result.success(null) },
     private val onDownloadUpdate: suspend (UpdateInfo, (Long, Long) -> Unit) -> Result<File> =
         { _, _ -> Result.failure(IllegalStateException("Updater belum tersedia.")) },
@@ -363,20 +361,9 @@ class SettingsViewModel(
     }
 
     fun inspectBackup(uri: Uri) {
-        if (_status.value.busy) return
-        _status.value = SettingsStatus(busy = true)
-        viewModelScope.launch {
-            try {
-                _pendingBackup.value = backupStorage.inspectBackup(uri)
-                _status.value = SettingsStatus()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _status.value = SettingsStatus(
-                    message = e.message ?: "Format file backup tidak valid.",
-                    isError = true,
-                )
-            }
+        runIoTask(fallbackError = "Format file backup tidak valid.") {
+            _pendingBackup.value = backupStorage.inspectBackup(uri)
+            null
         }
     }
 
@@ -399,29 +386,7 @@ class SettingsViewModel(
 
     fun syncNowToDrive(accessToken: String) {
         runIoTask {
-            val startProfile = shopPrefs.profile.value
-            val revisionAtStart = startProfile.dataRevision
-            val kept = withContext(Dispatchers.IO) {
-                val services = serviceDao.getAll()
-                val transactions = txDao.getAllOrdered()
-                val json = BackupCodec.encodeJson(services, transactions, shopProfile = startProfile)
-                val fileName = "buku-kas-${Formatters.formatFileStamp()}.json"
-                DriveRestClient.uploadSnapshotAndRotate(accessToken, fileName, json)
-            }
-            shopPrefs.update {
-                it.copy(
-                    driveSyncEnabled = true,
-                    lastCloudSyncEpochMs = System.currentTimeMillis(),
-                    lastCloudError = "",
-                    cloudDirty = it.dataRevision != revisionAtStart,
-                )
-            }
-            if (!startProfile.driveSyncEnabled) {
-                onScheduleDriveSync()
-            }
-            if (shopPrefs.profile.value.cloudDirty) {
-                onEnqueueFollowUpSync()
-            }
+            val kept = onUploadDriveSnapshot(accessToken)
             if (kept != null) {
                 "Sync Google Drive selesai ($kept snapshot harian tersimpan)."
             } else {
@@ -462,23 +427,10 @@ class SettingsViewModel(
     fun downloadDriveBackupForRestore(accessToken: String, entry: DriveFileEntry) {
         if (_status.value.busy) return
         _driveBackups.value = null
-        _status.value = SettingsStatus(busy = true)
-        viewModelScope.launch {
-            try {
-                val preview = withContext(Dispatchers.IO) {
-                    val raw = DriveRestClient.downloadBackup(accessToken, entry.id)
-                    backupStorage.inspectJsonString(raw, label = "Drive: ${entry.name}", fromDrive = true)
-                }
-                _pendingBackup.value = preview
-                _status.value = SettingsStatus()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _status.value = SettingsStatus(
-                    message = e.message ?: "Gagal mengunduh backup dari Google Drive.",
-                    isError = true,
-                )
-            }
+        runIoTask(fallbackError = "Gagal mengunduh backup dari Google Drive.") {
+            val raw = withContext(Dispatchers.IO) { DriveRestClient.downloadBackup(accessToken, entry.id) }
+            _pendingBackup.value = backupStorage.inspectDriveBackup(raw, label = "Drive: ${entry.name}")
+            null
         }
     }
 
@@ -490,7 +442,10 @@ class SettingsViewModel(
         _status.value = SettingsStatus()
     }
 
-    private fun runIoTask(block: suspend () -> String) {
+    private fun runIoTask(
+        fallbackError: String = "Terjadi kesalahan saat memproses file.",
+        block: suspend () -> String?,
+    ) {
         if (_status.value.busy) return
         _status.value = SettingsStatus(busy = true)
         viewModelScope.launch {
@@ -501,7 +456,7 @@ class SettingsViewModel(
                 throw e
             } catch (e: Exception) {
                 _status.value = SettingsStatus(
-                    message = e.message ?: "Terjadi kesalahan saat memproses file.",
+                    message = e.message ?: fallbackError,
                     isError = true,
                 )
             }
