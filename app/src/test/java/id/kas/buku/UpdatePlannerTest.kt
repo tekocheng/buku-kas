@@ -67,7 +67,9 @@ class UpdatePlannerTest {
         val prerelease = raw.replace("\"prerelease\": false", "\"prerelease\": true")
         assertNull(UpdatePlanner.parseLatestRelease(prerelease, "1.0.1"))
 
-        val spaced = raw.replace("BukuKas-v1.0.2.apk", "Buku Kas v1.0.2.apk")
+        val spaced = raw
+            .replace("\"name\": \"BukuKas-v1.0.2.apk\"", "\"name\": \"Buku Kas v1.0.2.apk\"")
+            .replace("download/v1.0.2/BukuKas-v1.0.2.apk", "download/v1.0.2/Buku%20Kas%20v1.0.2.apk")
         val spacedInfo = UpdatePlanner.parseLatestRelease(spaced, "1.0.1")
         assertEquals("Buku Kas v1.0.2.apk", spacedInfo?.apkName)
         assertEquals(digestHex, UpdatePlanner.parseSha256Sums("$digestHex  Buku Kas v1.0.2.apk\n", spacedInfo!!.apkName!!))

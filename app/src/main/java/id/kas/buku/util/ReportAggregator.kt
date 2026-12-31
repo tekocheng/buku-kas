@@ -107,8 +107,8 @@ object ReportAggregator {
                     val txPhone = tx.customerPhone?.takeIf { it.isNotBlank() }
                     byRef[ref] = ReferenceSummary(
                         referenceCode = ref,
-                        customerName = if (newer) txName ?: prevRef?.customerName else prevRef?.customerName ?: txName,
-                        customerPhone = if (newer) txPhone ?: prevRef?.customerPhone else prevRef?.customerPhone ?: txPhone,
+                        customerName = if (newer) txName ?: prevRef?.customerName else prevRef.customerName ?: txName,
+                        customerPhone = if (newer) txPhone ?: prevRef?.customerPhone else prevRef.customerPhone ?: txPhone,
                         visits = (prevRef?.visits ?: 0) + 1,
                         totalSpentRupiah = (prevRef?.totalSpentRupiah ?: 0L) + tx.amountRupiah,
                         lastVisitEpochMs = maxOf(prevRef?.lastVisitEpochMs ?: 0L, tx.createdAtEpochMs),
