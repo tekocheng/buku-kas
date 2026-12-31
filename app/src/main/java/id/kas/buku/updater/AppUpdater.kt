@@ -131,9 +131,10 @@ object UpdatePlanner {
     }
 
     fun sanitizeApkFileName(rawName: String): String {
-        val base = rawName.substringAfterLast('/').substringAfterLast('\\')
-        if (base.contains("..")) return "buku-kas-update.apk"
-        val cleaned = base.replace(safeFileRegex, "_").trim('_', '.')
+        if (rawName.contains("..") || rawName.contains('/') || rawName.contains('\\')) {
+            return "buku-kas-update.apk"
+        }
+        val cleaned = rawName.replace(safeFileRegex, "_").trim('_', '.')
         val withExt = if (cleaned.lowercase(Locale.ROOT).endsWith(".apk")) cleaned else "$cleaned.apk"
         return withExt.takeIf { it.length > 4 } ?: "buku-kas-update.apk"
     }

@@ -78,7 +78,7 @@ class BukuKasApp : Application() {
         paperWidthMm: Int,
     ) {
         val templateChanged = template != null && template.id != BusinessTemplates.DEFAULT_UMUM.id
-        if (templateChanged && template != null) {
+        if (templateChanged) {
             database.withTransaction {
                 database.transactionDao().clearAllServiceIds()
                 database.serviceDao().deleteAll()
