@@ -256,7 +256,8 @@ jobs:
           (cd "${PKG_DIR}" && sha256sum -c SHA256SUMS.txt)
           digest="$(awk '{print $1}' "${PKG_DIR}/SHA256SUMS.txt")"
           if [[ "${IS_PRERELEASE}" == "true" ]]; then
-            args=(--target "${GITHUB_SHA}" --title "Buku Kas CI ${VERSION_NAME}" --prerelease --generate-notes)
+            notes="$(printf 'Prerelease CI Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- Commit: %s\n- SHA-256: %s' "${VERSION_NAME}" "${GITHUB_SHA}" "${digest}")"
+            args=(--target "${GITHUB_SHA}" --title "Buku Kas CI ${VERSION_NAME}" --prerelease --notes "${notes}")
           else
             notes="$(printf 'Rilis stabil Buku Kas (id.kas.buku) %s (release-signed R8).\n\n- Perbaikan penomoran CI agar tidak menawarkan tag rilis lama sebagai update dan counter -ci.<n> reset ke 1 setiap naik tag.\n- Perbaikan kunci cetak Bluetooth (printMutex) saat dialog nota ditutup di tengah proses cetak dan serialisasi antrean cetak.\n- Sinkronisasi Google Drive lebih aman (dedup upload snapshot, deteksi perubahan mid-upload, rotasi harian zona waktu lokal, dan cache file sementara saat restore Drive).\n- Perbaikan urutan data pelanggan berulang (termasuk waktu sama), kedip tanggal di Riwayat, input desimal Indonesia (,00), keamanan preset saat ulang setup wizard, dan pencarian nama APK mentah di SHA256SUMS.txt.\n- SHA-256: %s' "${TAG}" "${digest}")"
             args=(--target "${GITHUB_SHA}" --title "Buku Kas ${TAG}" --notes "${notes}")
